@@ -39,6 +39,8 @@ comfy_workflows = ["~/ComfyUI Phone Workflows"]
 #   start = "./run.sh --listen"   workdir = "~/ComfyUI"
 #   stop_timeout = 20             (seconds to wait for a clean exit before forcing it)
 #   controls = false              (just show running/stopped, no buttons)
+#   hidden = true                 (this PC doesn't have it: leave it off the page;
+#                                  or run: pc-agent-apps --only ComfyUI)
 #   conflicts = ["Kobold"]        (apps to stop first, e.g. sharing the graphics card;
 #                                  systemd Conflicts= lines are picked up automatically)
 [[services]]

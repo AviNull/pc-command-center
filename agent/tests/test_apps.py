@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -191,3 +192,32 @@ def test_start_stops_conflicting_app_first(monkeypatch):
     assert r["ok"] and r["message"].startswith("Stopped Kobold first.")
     assert calls[0] == ("stop", "kobold")
     assert ("systemctl", "--user", "start", "--no-block", "comfyui.service") in calls
+
+
+def test_hidden_apps_are_left_off(tmp_path):
+    p = tmp_path / "c.toml"
+    p.write_text('token = "' + "x" * 40 + '"\n[[services]]\nname = "ComfyUI"\nport = 8188\n'
+                 '[[services]]\nname = "Kobold"\nport = 5001\nhidden = true\n')
+    cfg = config.load(p)
+    assert [s.name for s in cfg.services] == ["ComfyUI"] and cfg.hidden_services == ["Kobold"]
+
+
+def test_only_rewrites_settings_text(tmp_path, monkeypatch):
+    example = (Path(__file__).parents[1] / "config.example.toml").read_text().replace(
+        "CHANGE-ME-to-a-long-random-string", "x" * 40)
+    new, seen = apps.set_only(example, ["comfyui"])
+    assert seen == ["ComfyUI", "Kobold", "Lumiverse"]
+    assert new.count("hidden = true") == 2 and "# Claude Remote Control" in new  # comments kept
+    p = tmp_path / "c.toml"
+    p.write_text(new)
+    assert [s.name for s in config.load(p).services] == ["ComfyUI"]
+    again, _ = apps.set_only(new, ["ComfyUI", "Kobold"])
+    p.write_text(again)
+    assert [s.name for s in config.load(p).services] == ["ComfyUI", "Kobold"]
+
+    monkeypatch.setattr(config, "DEFAULT_PATH", p)
+    monkeypatch.setattr(apps, "run", lambda cmd, timeout=10: CmdResult(True, 0, "", ""))
+    apps.main(["--only", "all"])
+    assert len(config.load(p).services) == 3
+    with pytest.raises(SystemExit):
+        apps.main(["--only", "Nope"])
