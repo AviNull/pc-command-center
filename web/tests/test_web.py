@@ -61,6 +61,10 @@ class FakeAgents:
                 return httpx.Response(200, json={"state": "done", "images": [{"filename": "a.png"}]})
             case "POST", "/comfy/cancel":
                 return httpx.Response(200, json={"ok": True, "message": "Cancelled."})
+            case "POST", "/apps/start":
+                return httpx.Response(200, json={"ok": True, "message": f"{body['app']} is up."})
+            case "POST", "/apps/stop":
+                return httpx.Response(200, json={"ok": True, "message": f"{body['app']} stopped."})
             case "POST", "/rc/stop":
                 return httpx.Response(200, json={"ok": True, "message": "Stopped."})
         return httpx.Response(404, json={"detail": "Not Found"})
@@ -272,3 +276,14 @@ def test_wake_real_socket_loopback():
     """The real sender works end to end (sent to the loopback broadcast-ish address)."""
     from app import wol
     assert "127.255.255.255" in wol.send("aa:bb:cc:dd:ee:ff", "127.255.255.255")
+
+
+def test_app_start_stop(setup):
+    c, fake = setup
+    r = c.post("/api/pcs/redline/apps/start", json={"app": "comfyui"})
+    assert r.status_code == 200 and r.json()["message"] == "comfyui is up."
+    r = c.post("/api/pcs/redline/apps/stop", json={"app": "kobold"})
+    assert r.json()["ok"] and fake.calls[-1].headers["authorization"] == "Bearer tok-red"
+    assert c.post("/api/pcs/redline/apps/start", json={"app": "../x"}).status_code == 422
+    r = c.post("/api/pcs/vector/apps/start", json={"app": "comfyui"})
+    assert r.status_code == 502 and "Can't reach Vector" in r.json()["message"]

@@ -36,6 +36,12 @@ body { padding: env(safe-area-inset-top) 12px calc(24px + env(safe-area-inset-bo
 .chip.stop { color: var(--muted); }
 .chip.stop::before { content: "○ "; }
 
+.apps { margin: 8px 0; }
+.app-row { display: flex; align-items: center; gap: 4px; padding: 6px 0; border-top: 1px solid var(--line); }
+.app-row:first-child { border-top: 0; }
+.app-name { flex: 1; font-weight: 600; }
+.btn.app-btn { min-height: 46px; min-width: 92px; padding: 6px 14px; }
+
 .row { display: flex; gap: 10px; margin: 10px 0; }
 .row > * { flex: 1; }
 .btn { appearance: none; border: 1px solid var(--line); background: var(--card2); color: var(--text);

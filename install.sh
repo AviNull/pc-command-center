@@ -101,13 +101,24 @@ if [ ! -f "$CONF" ]; then
   chmod 600 "$CONF"
 else
   say "Keeping your existing settings ($CONF)"
+  # Settings files from before the Kobold buttons: add Kobold to the watched apps.
+  if ! grep -qi 'kobold' "$CONF"; then
+    printf '\n[[services]]\nname = "Kobold"\nport = 5001\nmatch = ["kobold"]\n' >> "$CONF"
+    echo "Added Kobold (port 5001) to the apps it watches."
+  fi
 fi
 
 WF_DIR="$("$APP_DIR/venv/bin/python" -c "import tomllib,sys,os; c=tomllib.load(open(sys.argv[1],'rb')); print(os.path.expanduser((c.get('comfy_workflows') or ['~/ComfyUI Phone Workflows'])[0]))" "$CONF")"
 mkdir -p "$WF_DIR"
 
 say "Installing the background service"
-mkdir -p "$UNIT_DIR"
+mkdir -p "$UNIT_DIR" "$HOME/.local/bin"
+cat > "$HOME/.local/bin/pc-agent-apps" <<EOF
+#!/bin/sh
+# Shows how the phone page will start each app (ComfyUI, Kobold, Lumiverse...).
+cd "$APP_DIR/agent" && PYTHONPATH="$APP_DIR/agent" exec "$APP_DIR/venv/bin/python" -m pcagent.apps "\$@"
+EOF
+chmod +x "$HOME/.local/bin/pc-agent-apps"
 cat > "$UNIT_DIR/pc-agent.service" <<EOF
 [Unit]
 Description=PC Command Center agent
@@ -154,6 +165,8 @@ echo " Running : $OK"
 [ -n "$WOL_MAC" ] && echo " Wake MAC: $WOL_MAC"
 echo
 echo " Phone image workflows go in: $WF_DIR"
+PYTHONPATH="$APP_DIR/agent" "$APP_DIR/venv/bin/python" -m pcagent.apps 2>/dev/null || true
+echo " (Check this again any time with: pc-agent-apps)"
 echo
 echo " Copy the Address and Token lines into the chat with Claude."
 echo " Settings: $CONF"

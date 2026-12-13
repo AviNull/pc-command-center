@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,6 +16,14 @@ class Service:
     name: str
     port: int | None = None
     match: list[str] = field(default_factory=list)  # lowercase substrings of the process command line
+    start: str = ""  # shell command that starts it; blank = remember how you started it / look for it
+    workdir: str = ""  # folder the start command runs in (blank = your home folder)
+    stop_timeout: int = 20  # seconds to wait for a clean exit before force-stopping
+    controls: bool = True  # show Start/Stop buttons for it
+
+    @property
+    def id(self) -> str:
+        return re.sub(r"[^a-z0-9]+", "-", self.name.lower()).strip("-") or "app"
 
 
 @dataclass
@@ -35,6 +44,7 @@ DEFAULT_WORKFLOWS = Path("~/ComfyUI Phone Workflows").expanduser()
 
 DEFAULT_SERVICES = [
     Service("ComfyUI", 8188, ["comfyui"]),
+    Service("Kobold", 5001, ["kobold"]),
     Service("Lumiverse", 7860, ["lumiverse"]),
 ]
 
@@ -50,6 +60,10 @@ def load(path: Path = DEFAULT_PATH) -> Config:
             name=s["name"],
             port=s.get("port"),
             match=[m.lower() for m in s.get("match", [])],
+            start=str(s.get("start", "")).strip(),
+            workdir=str(Path(s["workdir"]).expanduser()) if s.get("workdir") else "",
+            stop_timeout=max(1, min(int(s.get("stop_timeout", 20)), 300)),
+            controls=bool(s.get("controls", True)),
         )
         for s in raw.get("services", [])
     ] or DEFAULT_SERVICES

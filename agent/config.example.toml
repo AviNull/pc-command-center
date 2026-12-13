@@ -24,12 +24,29 @@ comfy_url = "http://127.0.0.1:8188"
 comfy_workflows = ["~/ComfyUI Phone Workflows"]
 
 # (Keep settings above this line: everything below belongs to the [[services]] lists.)
-# Apps to show as running/stopped. Detected by an open port OR a matching
-# word in the process command line (lowercase).
+# Apps to show as running/stopped, with Start/Stop buttons on the phone page.
+# Running = an open port OR a matching word in the process command line (lowercase).
+#
+# How the Start button knows what to run (first one that applies):
+#   1. start = "..."   a command you write here (runs in bash, in `workdir`).
+#   2. Remembered: start the app yourself once while the agent is running and it
+#      copies the exact command, folder and settings you used.
+#   3. Found: a standard install, like ~/ComfyUI with a venv folder inside.
+# Check what it knows with:  pc-agent-apps
+#
+# Optional per app:
+#   start = "./run.sh --listen"   workdir = "~/ComfyUI"
+#   stop_timeout = 20             (seconds to wait for a clean exit before forcing it)
+#   controls = false              (just show running/stopped, no buttons)
 [[services]]
 name = "ComfyUI"
 port = 8188
 match = ["comfyui"]
+
+[[services]]
+name = "Kobold"
+port = 5001
+match = ["kobold"]
 
 [[services]]
 name = "Lumiverse"

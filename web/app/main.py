@@ -52,6 +52,9 @@ class ComfyGenerateReq(BaseModel):
 class ComfyCancelReq(BaseModel):
     prompt_id: str = Field(max_length=100)
 
+class AppReq(BaseModel):
+    app: str = Field(max_length=64, pattern=r"^[a-z0-9-]+$")
+
 SAFE_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 IMAGE_TIMEOUT = httpx.Timeout(60.0, connect=4.0)
 
@@ -200,6 +203,23 @@ def create_app(settings: config.Settings, transport: httpx.AsyncBaseTransport | 
     @app.post("/api/pcs/{pc_id}/rc/stop")
     async def rc_stop(pc_id: str, req: RcStopReq):
         return reply(await call(get_pc(pc_id), "POST", "/rc/stop", req.model_dump()))
+
+    # ---- start/stop apps (ComfyUI, Kobold, Lumiverse...) ----
+    async def app_action(pc_id: str, action: str, req: AppReq):
+        pc = get_pc(pc_id)
+        code, data = await call(pc, "POST", f"/apps/{action}", req.model_dump(), timeout=SLOW)
+        if code == 404:  # agent from before this feature
+            return JSONResponse({"ok": False, "message": f"{pc.name}'s agent is out of date. Re-run the install line on "
+                                 f"{pc.name} to get Start/Stop buttons."}, status_code=502)
+        return reply((code, data))
+
+    @app.post("/api/pcs/{pc_id}/apps/start")
+    async def app_start(pc_id: str, req: AppReq):
+        return await app_action(pc_id, "start", req)
+
+    @app.post("/api/pcs/{pc_id}/apps/stop")
+    async def app_stop(pc_id: str, req: AppReq):
+        return await app_action(pc_id, "stop", req)
 
     # ---- ComfyUI: generate images ----
     @app.get("/api/pcs/{pc_id}/comfy")
