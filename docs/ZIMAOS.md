@@ -22,12 +22,36 @@ Check the two `PCx_URL` lines match each PC's Address. Keep this text private (i
 5. The form fills itself in. Check that **Network** says **host**. Click **Install**.
 6. Wait for the PC Command Center tile to appear on the dashboard.
 
-## 3. Open it on your phone
+## 3. Turn on HTTPS (so Chrome is happy)
+
+Tailscale can give the page a real `https://` address that only your own devices can open. Do this once.
+
+**A. Allow HTTPS in Tailscale (on any device)**
+1. Open https://login.tailscale.com/admin/dns and sign in.
+2. Make sure **MagicDNS** is on (it usually is).
+3. Scroll to **HTTPS Certificates**, click **Enable HTTPS**, and confirm.
+
+**B. Tell the home lab to serve the page over HTTPS (from Redline)**
+1. Open Konsole on Redline and log in to the home lab: `ssh <your ZimaOS username>@<home lab 100.x address>`
+2. Find the name of the Tailscale app's container:
+   ```bash
+   sudo docker ps --format '{{.Names}}' | grep -i tailscale
+   ```
+3. Turn on HTTPS, putting the name it printed in place of `TAILSCALE-NAME`:
+   ```bash
+   sudo docker exec TAILSCALE-NAME tailscale serve --bg http://127.0.0.1:8780
+   ```
+   It prints the page's address, like `https://zimaos.tail1234.ts.net/`. The first visit can take about 30 seconds while the certificate is made.
+
+This keeps working after restarts. To undo it: `sudo docker exec TAILSCALE-NAME tailscale serve reset`.
+
+If step 2 prints nothing, Tailscale isn't in a container. Run `sudo tailscale serve --bg http://127.0.0.1:8780` instead.
+
+## 4. Open it on your phone
 
 1. Make sure Tailscale is on on your phone.
-2. Find the home lab's Tailscale address: in the Tailscale app, tap the ZimaOS machine and copy its **100.x.x.x** address.
-3. Open `http://<that address>:8780` in your phone's browser.
-4. Add it to your home screen: **Share > Add to Home Screen** (iPhone) or **⋮ > Add to Home screen** (Android).
+2. Open the `https://....ts.net` address from step 3. (Plain `http://<home lab 100.x address>:8780` also works, but Chrome warns about it and won't install it as an app.)
+3. Add it to your home screen: **⋮ > Add to Home screen** (Android Chrome) or **Share > Add to Home Screen** (iPhone).
 
 Clicking the tile on the ZimaOS dashboard opens the page through your home network address, which the page refuses on purpose. Use the Tailscale address.
 
@@ -49,7 +73,8 @@ Tile **⋯ > Settings**, then click **Update** (or **Check then update**). ZimaO
 
 | You see | Fix |
 |---|---|
-| "Open this through Tailscale" | You opened it by the home network address. Use the `100.x` address. |
+| "Open this through Tailscale" | You opened it by the home network address. Use the `https://....ts.net` address. |
+| The `ts.net` address shows "502" or "bad gateway" | The Tailscale app can't see the page. Send Claude the output of `sudo docker inspect TAILSCALE-NAME --format '{{.HostConfig.NetworkMode}}'`. |
 | A PC says "Can't reach ..." | The PC is off, or Tailscale on the home lab can't reach it. From the home lab's terminal try `curl http://<PC address>/api/v1/ping`. |
 | A PC says "rejected the token" | That PC's token in Settings is wrong. Copy it again from `~/.config/pc-agent/config.toml` on the PC. |
 | Install fails with "denied" pulling the image | The image isn't public yet (see below). |
