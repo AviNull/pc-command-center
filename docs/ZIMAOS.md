@@ -1,0 +1,64 @@
+# Install the control page on ZimaOS
+
+The page runs as one small app (a Docker container) on the ZimaOS home lab. It talks to the agents on Redline and Vector over Tailscale. You'll do this once; updates are one click.
+
+You need: the **Address** and **Token** each PC's installer printed.
+
+## 1. Fill in the settings
+
+Copy [`docker-compose.yml`](../docker-compose.yml) into a note and replace:
+
+- `PASTE-REDLINE-TOKEN-HERE` with Redline's token
+- `PASTE-VECTOR-TOKEN-HERE` with Vector's token
+
+Check the two `PCx_URL` lines match each PC's Address. Keep this text private (it holds the tokens). Don't commit it to GitHub.
+
+## 2. Add the app in ZimaOS
+
+1. Open the ZimaOS dashboard in a browser.
+2. Open the **App Store**, then click **Custom Install** (top right). On some versions it's the **+** on the dashboard, then **Install a customized app**.
+3. In the window that opens, click the **Import** icon (top right).
+4. Choose the **Docker Compose** tab, paste your filled-in text, and click **Submit**.
+5. The form fills itself in. Check that **Network** says **host**. Click **Install**.
+6. Wait for the PC Command Center tile to appear on the dashboard.
+
+## 3. Open it on your phone
+
+1. Make sure Tailscale is on on your phone.
+2. Find the home lab's Tailscale address: in the Tailscale app, tap the ZimaOS machine and copy its **100.x.x.x** address.
+3. Open `http://<that address>:8780` in your phone's browser.
+4. Add it to your home screen: **Share > Add to Home Screen** (iPhone) or **⋮ > Add to Home screen** (Android).
+
+Clicking the tile on the ZimaOS dashboard opens the page through your home network address, which the page refuses on purpose. Use the Tailscale address.
+
+## Change a setting later
+
+On the ZimaOS dashboard, click the **⋯** on the PC Command Center tile, then **Settings**. Edit the environment variables (for example a new token) and click **Save**. The app restarts with the new values.
+
+| Setting | What it does |
+|---|---|
+| `PC1_NAME`, `PC1_URL`, `PC1_TOKEN` | First PC. Add `PC3_...` for a third PC (up to `PC9`). |
+| `PORT` | Port the page uses (default `8780`). |
+| `ALLOW_FROM` | `tailscale` (default) only answers Tailscale devices. `any` also allows your home network. |
+
+## Update
+
+Tile **⋯ > Settings**, then click **Update** (or **Check then update**). ZimaOS pulls the newest version.
+
+## Troubleshooting
+
+| You see | Fix |
+|---|---|
+| "Open this through Tailscale" | You opened it by the home network address. Use the `100.x` address. |
+| A PC says "Can't reach ..." | The PC is off, or Tailscale on the home lab can't reach it. From the home lab's terminal try `curl http://<PC address>/api/v1/ping`. |
+| A PC says "rejected the token" | That PC's token in Settings is wrong. Copy it again from `~/.config/pc-agent/config.toml` on the PC. |
+| Install fails with "denied" pulling the image | The image isn't public yet (see below). |
+
+## For the repo owner (one time)
+
+GitHub builds the image automatically when `web/` changes on `main`, at `ghcr.io/avinull/pc-command-center-web`. New GitHub packages start **private**, so ZimaOS can't download it until you flip it once:
+
+1. Go to github.com > your profile > **Packages** > **pc-command-center-web**.
+2. **Package settings** (right side) > **Danger Zone** > **Change visibility** > **Public** > type the name to confirm.
+
+The image contains no tokens or personal settings, so public is safe.

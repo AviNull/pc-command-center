@@ -2,8 +2,8 @@
 
 A phone-friendly control panel for my PCs (Redline and Vector), reachable only over Tailscale.
 
-- **Agent** (this step): a small background service on each PC that does the actual work.
-- **Control page** (next step): one web page on the ZimaOS home lab that talks to both agents.
+- **Agent** ([`agent/`](agent)): a small background service on each PC that does the actual work.
+- **Control page** ([`web/`](web)): one phone-friendly web page on the ZimaOS home lab that talks to both agents. Install steps: [docs/ZIMAOS.md](docs/ZIMAOS.md).
 
 ## What the agent can do
 
@@ -58,10 +58,21 @@ tmux -L pcagent attach -t <name>                  # peek at one (Ctrl+b then d t
 curl -fsSL https://raw.githubusercontent.com/AviNull/pc-command-center/main/uninstall.sh | bash
 ```
 
+## Control page
+
+A card per PC with screens off/on, "why won't my screen turn off?", temps/uptime/apps, Claude Remote Control, and restart/shut down (with a confirm step). The page's server holds the agent tokens, so they never reach your phone. It only answers Tailscale devices.
+
+Install on ZimaOS: [docs/ZIMAOS.md](docs/ZIMAOS.md).
+
 ## For developers
 
 API reference: [docs/API.md](docs/API.md). Tests:
 
 ```bash
 cd agent && python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/pytest
+cd web && python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/pytest
 ```
+
+Run the page locally: `cd web && PC1_NAME=Redline PC1_URL=http://100.x.y.z:8765 PC1_TOKEN=... python -m app.main`, then open http://127.0.0.1:8780.
+
+The control page image is built by `.github/workflows/web-image.yml` and pushed to `ghcr.io/avinull/pc-command-center-web`.

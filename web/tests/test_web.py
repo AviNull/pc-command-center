@@ -1,0 +1,156 @@
+import json
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app import config
+from app.main import create_app
+
+ENV = {
+    "PC1_NAME": "Redline", "PC1_URL": "http://100.1.1.1:8765", "PC1_TOKEN": "tok-red",
+    "PC2_NAME": "Vector", "PC2_URL": "100.2.2.2:8765", "PC2_TOKEN": "tok-vec",
+}
+
+
+class FakeAgents:
+    """Pretends to be the PC agents. Redline is up; Vector is unreachable."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        self.calls.append(req)
+        if req.url.host == "100.2.2.2":
+            raise httpx.ConnectError("no route")
+        path = req.url.path.removeprefix("/api/v1")
+        if path != "/ping" and req.headers.get("authorization") != "Bearer tok-red":
+            return httpx.Response(401, json={"detail": "bad or missing token"})
+        body = json.loads(req.content) if req.content else None
+        match req.method, path:
+            case "GET", "/ping":
+                return httpx.Response(200, json={"ok": True, "hostname": "redline", "version": "0.1.0"})
+            case "GET", "/status":
+                return httpx.Response(200, json={"uptime_seconds": 3600, "temps": {"cpu_c": 50},
+                                                 "services": [{"name": "ComfyUI", "running": True}]})
+            case "POST", "/display":
+                return httpx.Response(200, json={"ok": True, "state": body["state"], "message": "Screens are going dark."})
+            case "GET", "/blockers":
+                return httpx.Response(200, json={"screen_off_blocked": False, "summary": "Nothing.", "items": [], "errors": []})
+            case "POST", "/power":
+                return httpx.Response(200, json={"ok": body["confirm"], "message": "Restarting."})
+            case "GET", "/rc/folders":
+                return httpx.Response(200, json={"folders": [{"name": "app", "path": "/home/j/app"}]})
+            case "GET", "/rc/sessions":
+                return httpx.Response(200, json={"sessions": []})
+            case "POST", "/rc/start":
+                return httpx.Response(200, json={"ok": True, "message": "Ready.",
+                                                 "session": {"id": "rc-app-1", "url": "https://claude.ai/code/x"}})
+            case "POST", "/rc/stop":
+                return httpx.Response(200, json={"ok": True, "message": "Stopped."})
+        return httpx.Response(404, json={"detail": "Not Found"})
+
+
+@pytest.fixture
+def setup():
+    fake = FakeAgents()
+    app = create_app(config.load(ENV), transport=httpx.MockTransport(fake))
+    with TestClient(app) as c:
+        yield c, fake
+
+
+def test_config_parsing():
+    s = config.load(ENV)
+    assert [(p.id, p.url) for p in s.pcs] == [("redline", "http://100.1.1.1:8765"), ("vector", "http://100.2.2.2:8765")]
+    assert not s.problems and not s.allow_any
+    bad = config.load({"PC1_NAME": "X", "PC1_URL": "http://a"})
+    assert not bad.pcs and "PC1_TOKEN" in bad.problems[0]
+    assert "No PCs" in config.load({}).problems[0]
+
+
+def test_pc_list_has_no_tokens(setup):
+    c, _ = setup
+    r = c.get("/api/pcs")
+    assert r.json()["pcs"] == [{"id": "redline", "name": "Redline"}, {"id": "vector", "name": "Vector"}]
+    assert "tok-" not in r.text
+
+
+def test_overview_online_and_offline(setup):
+    c, _ = setup
+    red = c.get("/api/pcs/redline/overview").json()
+    assert red["online"] and red["status"]["uptime_seconds"] == 3600
+    vec = c.get("/api/pcs/vector/overview").json()
+    assert not vec["online"] and "Can't reach Vector" in vec["message"]
+
+
+def test_token_sent_server_side(setup):
+    c, fake = setup
+    assert c.post("/api/pcs/redline/display", json={"state": "off"}).json()["ok"]
+    assert fake.calls[-1].headers["authorization"] == "Bearer tok-red"
+
+
+def test_display_validates(setup):
+    c, _ = setup
+    assert c.post("/api/pcs/redline/display", json={"state": "dim"}).status_code == 422
+
+
+def test_power_needs_confirm(setup):
+    c, fake = setup
+    r = c.post("/api/pcs/redline/power", json={"action": "reboot"})
+    assert r.status_code == 400 and not fake.calls
+    assert c.post("/api/pcs/redline/power", json={"action": "reboot", "confirm": True}).json()["ok"]
+
+
+def test_rc_flow(setup):
+    c, _ = setup
+    info = c.get("/api/pcs/redline/rc").json()
+    assert info["folders"][0]["name"] == "app"
+    r = c.post("/api/pcs/redline/rc/start", json={"folder": "/home/j/app"}).json()
+    assert r["session"]["url"].startswith("https://claude.ai/")
+    assert c.post("/api/pcs/redline/rc/stop", json={"session": "rc-app-1"}).json()["ok"]
+
+
+def test_unreachable_action_gives_plain_message(setup):
+    c, _ = setup
+    r = c.post("/api/pcs/vector/display", json={"state": "on"})
+    assert r.status_code == 502 and "Tailscale" in r.json()["message"]
+
+
+def test_bad_token_message():
+    env = dict(ENV, PC1_TOKEN="wrong")
+    with TestClient(create_app(config.load(env), transport=httpx.MockTransport(FakeAgents()))) as c:
+        r = c.get("/api/pcs/redline/blockers")
+        assert r.status_code == 502 and "token" in r.json()["message"]
+
+
+def test_unknown_pc(setup):
+    c, _ = setup
+    assert c.get("/api/pcs/nope/blockers").status_code == 404
+
+
+def test_post_must_be_json(setup):
+    c, fake = setup
+    r = c.post("/api/pcs/redline/display", data={"state": "off"})
+    assert r.status_code == 415 and not fake.calls
+
+
+def test_page_served(setup):
+    c, _ = setup
+    assert "PC Command Center" in c.get("/").text
+    assert c.get("/static/app.js").status_code == 200
+
+
+@pytest.mark.parametrize("ip,allowed", [
+    ("100.101.102.103", True), ("127.0.0.1", True), ("fd7a:115c:a1e0::1", True), ("::ffff:100.64.0.5", True),
+    ("192.168.1.20", False), ("10.0.0.5", False), ("8.8.8.8", False), (None, False),
+])
+def test_tailscale_only(ip, allowed):
+    assert config.client_allowed(ip, allow_any=False) is allowed
+    assert config.client_allowed("192.168.1.20", allow_any=True)
+
+
+def test_lan_client_gets_friendly_page():
+    app = create_app(config.load(ENV), transport=httpx.MockTransport(FakeAgents()))
+    with TestClient(app, client=("192.168.1.50", 5000)) as c:
+        r = c.get("/")
+        assert r.status_code == 403 and "Tailscale" in r.text
