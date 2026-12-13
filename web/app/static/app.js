@@ -31,6 +31,14 @@ async function api(path, body) {
   return data;
 }
 
+// Drawn icon instead of the ⏻ character, which many phone fonts lack.
+function powerIcon() {
+  const s = el("span", { class: "ico", "aria-hidden": "true" });
+  s.innerHTML = '<svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" ' +
+    'stroke-width="2.5" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>';
+  return s;
+}
+
 let toastTimer;
 function toast(msg, isErr = false) {
   const t = $("#toast");
@@ -96,7 +104,7 @@ class PcCard {
       el("summary", {}, "🤖 Claude Remote Control"), this.rcBody);
 
     const power = el("details", { class: "needs-online" },
-      el("summary", {}, "⏻ Restart / shut down"),
+      el("summary", {}, powerIcon(), " Restart / shut down"),
       el("div", { class: "row" },
         el("button", { class: "btn", onclick: (e) => this.power(e.currentTarget, "reboot") }, "Restart"),
         el("button", { class: "btn danger", onclick: (e) => this.power(e.currentTarget, "shutdown") }, "Shut down")));
