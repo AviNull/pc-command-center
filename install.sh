@@ -20,11 +20,24 @@ if [ "$(id -u)" -eq 0 ]; then
   exit 1
 fi
 
-say "Installing needed packages (asks for your password once)"
-if command -v pacman >/dev/null; then
-  sudo pacman -S --needed --noconfirm python git tmux
+say "Checking needed programs (python, git, tmux)"
+MISSING=""
+command -v python3 >/dev/null || MISSING="$MISSING python"
+command -v git     >/dev/null || MISSING="$MISSING git"
+command -v tmux    >/dev/null || MISSING="$MISSING tmux"
+if [ -n "$MISSING" ]; then
+  echo "Installing:$MISSING (asks for your password)"
+  if ! command -v pacman >/dev/null || ! sudo pacman -S --needed --noconfirm $MISSING; then
+    warn "Couldn't install:$MISSING"
+    echo "    If pacman complained about a repo database (like 'could not find database'),"
+    echo "    a broken extra repo in /etc/pacman.conf is the cause. Ask Claude for help with it."
+    for need in python3 git; do
+      command -v "$need" >/dev/null || { echo "$need is required, stopping."; exit 1; }
+    done
+    warn "Continuing without tmux: everything works except the Claude Remote Control button."
+  fi
 else
-  warn "Not an Arch-based system; make sure python3, git and tmux are installed."
+  echo "All there."
 fi
 
 say "Allowing the agent to restart/shut down this PC (no password prompt)"
@@ -96,16 +109,16 @@ systemctl --user daemon-reload
 systemctl --user enable --quiet pc-agent.service
 systemctl --user restart pc-agent.service
 
-TOKEN="$(sed -n 's/^token = "\(.*\)"/\1/p' "$CONF")"
-PORT="$(sed -n 's/^port = \([0-9]*\)/\1/p' "$CONF")"; PORT="${PORT:-8765}"
+read_conf() { "$APP_DIR/venv/bin/python" -c "import tomllib,sys; print(tomllib.load(open(sys.argv[1],'rb')).get(sys.argv[2], sys.argv[3]))" "$CONF" "$1" "$2"; }
+TOKEN="$(read_conf token '')"
+PORT="$(read_conf port 8765)"
 TS_IP="$(tailscale ip -4 2>/dev/null | head -n1 || true)"
 
-sleep 3
-if curl -fsS "http://${TS_IP:-127.0.0.1}:$PORT/api/v1/ping" >/dev/null 2>&1; then
-  OK="yes"
-else
-  OK="no"
-fi
+OK="no"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  sleep 1
+  if curl -fsS "http://${TS_IP:-127.0.0.1}:$PORT/api/v1/ping" >/dev/null 2>&1; then OK="yes"; break; fi
+done
 
 command -v claude >/dev/null || [ -x "$HOME/.local/bin/claude" ] || \
   warn "Claude Code ('claude') wasn't found. The Remote Control button needs it."
