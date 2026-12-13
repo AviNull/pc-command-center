@@ -1,0 +1,63 @@
+# Agent API (v1)
+
+Base URL: `http://<tailscale-ip>:8765/api/v1`
+Auth: `Authorization: Bearer <token>` on every route except `/ping`.
+All responses are JSON. Action routes return `{"ok": bool, "message": "<plain words for the UI>", ...}`.
+
+The control page should call agents from its **server side** (so tokens never reach the phone's browser).
+
+## `GET /ping` (no token)
+`{"ok": true, "hostname": "redline", "version": "0.1.0"}`. Use for the online/offline dot.
+
+## `GET /status`
+```json
+{
+  "hostname": "redline", "uptime_seconds": 86400, "boot_time": 1797000000,
+  "load_avg": [0.5, 0.4, 0.3], "cpu_percent": 7.5, "memory_percent": 41.2, "disk_root_percent": 63.0,
+  "temps": {"cpu_c": 48.1, "gpu_c": 41.0, "nvme_c": 39.9},
+  "services": [{"name": "ComfyUI", "running": true, "pid": 1234, "port": 8188, "port_open": true}]
+}
+```
+Temps are `null` when a sensor isn't found.
+
+## `POST /display`
+Body `{"state": "off" | "on"}` → `{"ok": true, "state": "off", "message": "Screens are going dark."}`
+
+## `GET /blockers`
+```json
+{
+  "screen_off_blocked": true,
+  "summary": "firefox (audio-playing) is keeping the screen on.",
+  "kde_says_screen_blocked": true,
+  "kde_says_sleep_blocked": false,
+  "items": [
+    {"source": "system", "who": "firefox", "why": "audio-playing", "what": "idle",
+     "what_plain": "keeping the PC from counting as idle (this stops the screen turning off)",
+     "mode": "block", "pid": 4321, "uid": 1000, "process": "firefox",
+     "blocks_screen_off": true, "harmless": false},
+    {"source": "kde", "who": "Firefox", "why": "Playing video", "what": "...", "mode": "block",
+     "allowed": true, "blocks_screen_off": true, "harmless": false}
+  ],
+  "errors": []
+}
+```
+Items are sorted culprits first. `harmless: true` items (power-key handlers, shutdown delays) can be collapsed in the UI.
+
+## `POST /power`
+Body `{"action": "reboot" | "shutdown", "confirm": true}`. Without `confirm: true` nothing happens (`ok: false`). Acts after ~3 seconds.
+
+## `GET /rc/folders`
+`{"folders": [{"name": "my-app", "path": "/home/jeff/Projects/my-app"}]}`
+
+## `GET /rc/sessions`
+```json
+{"sessions": [{"id": "rc-my-app-12345", "folder": "/home/jeff/Projects/my-app",
+  "url": "https://claude.ai/code/...", "state": "starting" | "ready" | "exited",
+  "output_tail": ["...last lines of the terminal..."], "attach_command": "tmux -L pcagent attach -t rc-my-app-12345"}]}
+```
+
+## `POST /rc/start`
+Body `{"folder": "<path from /rc/folders>"}`. Waits up to ~25 s for the link. Returns `{"ok", "message", "session": {...}}`. If a session is already running for that folder, returns it. Folders not on the allowlist are refused. The agent answers Claude's one-time "Trust this folder?" and "Enable Remote Control?" questions with yes.
+
+## `POST /rc/stop`
+Body `{"session": "<id>"}`.

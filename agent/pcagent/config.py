@@ -1,0 +1,61 @@
+"""Load the agent's config file (~/.config/pc-agent/config.toml)."""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+DEFAULT_PATH = Path(os.environ.get("PC_AGENT_CONFIG", "~/.config/pc-agent/config.toml")).expanduser()
+
+
+@dataclass
+class Service:
+    name: str
+    port: int | None = None
+    match: list[str] = field(default_factory=list)  # lowercase substrings of the process command line
+
+
+@dataclass
+class Config:
+    token: str
+    port: int = 8765
+    bind: str = "tailscale"  # "tailscale", or an explicit IP such as "127.0.0.1"
+    allow_power: bool = True
+    services: list[Service] = field(default_factory=list)
+    rc_roots: list[str] = field(default_factory=list)  # every subfolder of these is pickable
+    rc_folders: list[str] = field(default_factory=list)  # extra single folders
+    claude_path: str = ""  # blank = find it automatically
+
+
+DEFAULT_SERVICES = [
+    Service("ComfyUI", 8188, ["comfyui"]),
+    Service("Lumiverse", 7860, ["lumiverse"]),
+]
+
+
+def load(path: Path = DEFAULT_PATH) -> Config:
+    with open(path, "rb") as f:
+        raw = tomllib.load(f)
+    token = str(raw.get("token", "")).strip()
+    if len(token) < 16:
+        raise SystemExit(f"{path}: 'token' is missing or too short (need 16+ characters)")
+    services = [
+        Service(
+            name=s["name"],
+            port=s.get("port"),
+            match=[m.lower() for m in s.get("match", [])],
+        )
+        for s in raw.get("services", [])
+    ] or DEFAULT_SERVICES
+    return Config(
+        token=token,
+        port=int(raw.get("port", 8765)),
+        bind=str(raw.get("bind", "tailscale")),
+        allow_power=bool(raw.get("allow_power", True)),
+        services=services,
+        rc_roots=[str(Path(p).expanduser()) for p in raw.get("rc_roots", [])],
+        rc_folders=[str(Path(p).expanduser()) for p in raw.get("rc_folders", [])],
+        claude_path=str(raw.get("claude_path", "")),
+    )

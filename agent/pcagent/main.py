@@ -1,0 +1,118 @@
+"""HTTP API. Run with:  python -m pcagent.main"""
+
+from __future__ import annotations
+
+import hmac
+import logging
+import socket
+import subprocess
+import time
+from typing import Literal
+
+from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel
+
+from . import __version__, blockers, claude_rc, config, display, power, status
+
+log = logging.getLogger("pcagent")
+
+
+class DisplayReq(BaseModel):
+    state: Literal["on", "off"]
+
+class PowerReq(BaseModel):
+    action: Literal["reboot", "shutdown"]
+    confirm: bool = False
+
+class RcStartReq(BaseModel):
+    folder: str
+
+class RcStopReq(BaseModel):
+    session: str
+
+
+
+def create_app(cfg: config.Config) -> FastAPI:
+    app = FastAPI(title="PC Command Center agent", version=__version__)
+
+    def auth(authorization: str = Header(default="")) -> None:
+        scheme, _, token = authorization.partition(" ")
+        if scheme.lower() != "bearer" or not hmac.compare_digest(token.encode(), cfg.token.encode()):
+            raise HTTPException(status_code=401, detail="bad or missing token")
+
+    @app.get("/api/v1/ping")
+    def ping():
+        """No token needed: lets the control page show online/offline."""
+        return {"ok": True, "hostname": socket.gethostname(), "version": __version__}
+
+    @app.get("/api/v1/status", dependencies=[Depends(auth)])
+    async def get_status():
+        return await run_in_threadpool(status.get_status, cfg.services)
+
+    @app.post("/api/v1/display", dependencies=[Depends(auth)])
+    async def set_display(req: DisplayReq):
+        return await run_in_threadpool(display.set_displays, req.state)
+
+    @app.get("/api/v1/blockers", dependencies=[Depends(auth)])
+    async def get_blockers():
+        return await run_in_threadpool(blockers.get_blockers)
+
+    @app.post("/api/v1/power", dependencies=[Depends(auth)])
+    def do_power(req: PowerReq):
+        return power.power(req.action, req.confirm, cfg.allow_power)
+
+    @app.get("/api/v1/rc/folders", dependencies=[Depends(auth)])
+    def rc_folders():
+        return {"folders": claude_rc.list_folders(cfg.rc_roots, cfg.rc_folders)}
+
+    @app.get("/api/v1/rc/sessions", dependencies=[Depends(auth)])
+    async def rc_sessions():
+        return {"sessions": await run_in_threadpool(claude_rc.list_sessions)}
+
+    @app.post("/api/v1/rc/start", dependencies=[Depends(auth)])
+    async def rc_start(req: RcStartReq):
+        return await run_in_threadpool(
+            claude_rc.start_session, req.folder, cfg.rc_roots, cfg.rc_folders, cfg.claude_path
+        )
+
+    @app.post("/api/v1/rc/stop", dependencies=[Depends(auth)])
+    async def rc_stop(req: RcStopReq):
+        return await run_in_threadpool(claude_rc.stop_session, req.session)
+
+    return app
+
+
+def tailscale_ip() -> str | None:
+    try:
+        out = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    ip = out.stdout.strip().splitlines()[0] if out.returncode == 0 and out.stdout.strip() else ""
+    return ip or None
+
+
+def resolve_bind(bind: str) -> str:
+    if bind != "tailscale":
+        return bind
+    # Tailscale may come up after us at boot: wait for it instead of exposing the API elsewhere.
+    while True:
+        ip = tailscale_ip()
+        if ip:
+            return ip
+        log.warning("Tailscale has no IP yet; retrying in 5s")
+        time.sleep(5)
+
+
+def main() -> None:
+    import uvicorn
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    cfg = config.load()
+    host = resolve_bind(cfg.bind)
+    log.info("PC agent %s listening on http://%s:%d", __version__, host, cfg.port)
+    uvicorn.run(create_app(cfg), host=host, port=cfg.port, log_level="info")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,32 @@
+# PC Command Center agent config. Lives at ~/.config/pc-agent/config.toml
+# After editing, apply it with:  systemctl --user restart pc-agent
+
+# Secret the control page sends with every request. The installer makes one.
+token = "CHANGE-ME-to-a-long-random-string"
+
+port = 8765
+# "tailscale" = only listen on this PC's Tailscale address (recommended).
+bind = "tailscale"
+
+# Set to false to hide restart/shutdown for this PC.
+allow_power = true
+
+# Claude Remote Control: every folder inside these is offered as a choice.
+rc_roots = ["~/Projects"]
+# Extra single folders to offer.
+rc_folders = []
+# Leave blank to find 'claude' automatically.
+claude_path = ""
+
+# (Keep settings above this line: everything below belongs to the [[services]] lists.)
+# Apps to show as running/stopped. Detected by an open port OR a matching
+# word in the process command line (lowercase).
+[[services]]
+name = "ComfyUI"
+port = 8188
+match = ["comfyui"]
+
+[[services]]
+name = "Lumiverse"
+port = 7860
+match = ["lumiverse"]
