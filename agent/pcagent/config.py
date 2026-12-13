@@ -27,7 +27,11 @@ class Config:
     rc_roots: list[str] = field(default_factory=list)  # every subfolder of these is pickable
     rc_folders: list[str] = field(default_factory=list)  # extra single folders
     claude_path: str = ""  # blank = find it automatically
+    comfy_url: str = "http://127.0.0.1:8188"
+    comfy_workflows: list[str] = field(default_factory=lambda: [str(DEFAULT_WORKFLOWS)])
 
+
+DEFAULT_WORKFLOWS = Path("~/ComfyUI Phone Workflows").expanduser()
 
 DEFAULT_SERVICES = [
     Service("ComfyUI", 8188, ["comfyui"]),
@@ -58,4 +62,7 @@ def load(path: Path = DEFAULT_PATH) -> Config:
         rc_roots=[str(Path(p).expanduser()) for p in raw.get("rc_roots", [])],
         rc_folders=[str(Path(p).expanduser()) for p in raw.get("rc_folders", [])],
         claude_path=str(raw.get("claude_path", "")),
+        comfy_url=str(raw.get("comfy_url", "http://127.0.0.1:8188")).rstrip("/"),
+        comfy_workflows=[str(Path(p).expanduser()) for p in raw.get("comfy_workflows", [])]
+        or [str(DEFAULT_WORKFLOWS)],
     )

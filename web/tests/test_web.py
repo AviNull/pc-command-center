@@ -27,6 +27,10 @@ class FakeAgents:
         if path != "/ping" and req.headers.get("authorization") != "Bearer tok-red":
             return httpx.Response(401, json={"detail": "bad or missing token"})
         body = json.loads(req.content) if req.content else None
+        if path == "/comfy/image":
+            fn = req.url.params["filename"]
+            ctype = "image/svg+xml" if fn.endswith(".svg") else "image/png"
+            return httpx.Response(200, content=b"IMG", headers={"content-type": ctype})
         match req.method, path:
             case "GET", "/ping":
                 return httpx.Response(200, json={"ok": True, "hostname": "redline", "version": "0.1.0"})
@@ -46,6 +50,17 @@ class FakeAgents:
             case "POST", "/rc/start":
                 return httpx.Response(200, json={"ok": True, "message": "Ready.",
                                                  "session": {"id": "rc-app-1", "url": "https://claude.ai/code/x"}})
+            case "GET", "/comfy/workflows":
+                return httpx.Response(200, json={"online": True, "folders": ["/home/j/ComfyUI Phone Workflows"],
+                                                 "workflows": [{"name": "Basic", "ok": True}]})
+            case "POST", "/comfy/generate":
+                if body["workflow"] == "missing":
+                    return httpx.Response(400, json={"detail": "No workflow called 'missing'."})
+                return httpx.Response(200, json={"ok": True, "prompt_id": "p1", "seed": body.get("seed") or 9})
+            case "GET", "/comfy/jobs/p1":
+                return httpx.Response(200, json={"state": "done", "images": [{"filename": "a.png"}]})
+            case "POST", "/comfy/cancel":
+                return httpx.Response(200, json={"ok": True, "message": "Cancelled."})
             case "POST", "/rc/stop":
                 return httpx.Response(200, json={"ok": True, "message": "Stopped."})
         return httpx.Response(404, json={"detail": "Not Found"})
@@ -162,3 +177,30 @@ def test_tailscale_serve_proxy_is_allowed():
     with TestClient(app, client=("127.0.0.1", 5000)) as c:
         r = c.get("/api/pcs", headers={"X-Forwarded-For": "192.168.1.50"})
         assert r.status_code == 200
+
+
+def test_comfy_flow(setup):
+    c, fake = setup
+    assert c.get("/api/pcs/redline/comfy").json()["workflows"][0]["name"] == "Basic"
+    r = c.post("/api/pcs/redline/comfy/generate", json={"workflow": "Basic", "prompt": "fox", "seed": 3}).json()
+    assert r["prompt_id"] == "p1" and r["seed"] == 3
+    assert json.loads(fake.calls[-1].content)["prompt"] == "fox"
+    assert c.get("/api/pcs/redline/comfy/jobs/p1").json()["state"] == "done"
+    assert c.post("/api/pcs/redline/comfy/cancel", json={"prompt_id": "p1"}).json()["ok"]
+
+
+def test_comfy_errors(setup):
+    c, _ = setup
+    r = c.post("/api/pcs/redline/comfy/generate", json={"workflow": "missing"})
+    assert r.status_code == 400 and "No workflow" in r.json()["message"]
+    assert c.post("/api/pcs/redline/comfy/generate", json={"workflow": "x", "width": 99999}).status_code == 422
+    assert c.get("/api/pcs/vector/comfy").status_code == 502
+
+
+def test_comfy_image_passthrough(setup):
+    c, fake = setup
+    r = c.get("/api/pcs/redline/comfy/image", params={"filename": "a.png", "download": "1"})
+    assert r.status_code == 200 and r.content == b"IMG" and r.headers["content-type"] == "image/png"
+    assert "attachment" in r.headers["content-disposition"]
+    assert fake.calls[-1].headers["authorization"] == "Bearer tok-red"
+    assert c.get("/api/pcs/redline/comfy/image", params={"filename": "a.svg"}).status_code == 502

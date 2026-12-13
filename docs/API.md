@@ -61,3 +61,23 @@ Body `{"folder": "<path from /rc/folders>"}`. Waits up to ~25 s for the link. Re
 
 ## `POST /rc/stop`
 Body `{"session": "<id>"}`.
+
+## ComfyUI (generate images)
+
+The agent talks to ComfyUI at `comfy_url` (default `http://127.0.0.1:8188`). Workflows are "Export (API)" JSON files in the `comfy_workflows` folders (default `~/ComfyUI Phone Workflows`). The agent finds the prompt, negative prompt, size and seed by following the sampler's links, so files need no editing.
+
+### `GET /comfy/workflows`
+`{"online": true, "url": "...", "folders": ["..."], "workflows": [{"name": "SDXL", "file": "SDXL.json", "ok": true, "problem": null, "has_prompt": true, "has_negative": true, "has_size": true, "has_seed": true, "prompt": "default text", "negative": "...", "width": 1024, "height": 1024}]}`
+Files saved the normal way (not Export (API)) come back with `ok: false` and a `problem` explaining it.
+
+### `POST /comfy/generate`
+Body `{"workflow": "SDXL", "prompt": "...", "negative": "...", "width": 832, "height": 1216, "seed": 123}`. Everything but `workflow` is optional (left out = keep the workflow's value; seed left out = random). Sizes are rounded to a multiple of 8. Returns `{"ok": true, "prompt_id": "...", "seed": 123}`. Problems return 400 with a plain `detail`.
+
+### `GET /comfy/jobs/{prompt_id}`
+`state` is one of: `queued` (`ahead`), `running` (`value`, `max`, `node` from ComfyUI's live progress), `done` (`images: [{filename, subfolder, type}]`), `error` / `lost` (`message`).
+
+### `POST /comfy/cancel`
+Body `{"prompt_id": "..."}`. Removes it from the queue, or stops it if running.
+
+### `GET /comfy/image?filename=&subfolder=&type=output`
+The image bytes from ComfyUI.

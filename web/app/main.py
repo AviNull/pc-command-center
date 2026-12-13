@@ -11,12 +11,13 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import __version__, config
 
@@ -39,6 +40,20 @@ class RcStartReq(BaseModel):
 
 class RcStopReq(BaseModel):
     session: str
+
+class ComfyGenerateReq(BaseModel):
+    workflow: str = Field(max_length=200)
+    prompt: str | None = Field(default=None, max_length=20000)
+    negative: str | None = Field(default=None, max_length=20000)
+    width: int | None = Field(default=None, ge=64, le=4096)
+    height: int | None = Field(default=None, ge=64, le=4096)
+    seed: int | None = Field(default=None, ge=0, le=2**53 - 1)
+
+class ComfyCancelReq(BaseModel):
+    prompt_id: str = Field(max_length=100)
+
+SAFE_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+IMAGE_TIMEOUT = httpx.Timeout(60.0, connect=4.0)
 
 
 FORBIDDEN_PAGE = """<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
@@ -169,6 +184,47 @@ def create_app(settings: config.Settings, transport: httpx.AsyncBaseTransport | 
     @app.post("/api/pcs/{pc_id}/rc/stop")
     async def rc_stop(pc_id: str, req: RcStopReq):
         return reply(await call(get_pc(pc_id), "POST", "/rc/stop", req.model_dump()))
+
+    # ---- ComfyUI: generate images ----
+    @app.get("/api/pcs/{pc_id}/comfy")
+    async def comfy_info(pc_id: str):
+        pc = get_pc(pc_id)
+        code, data = await call(pc, "GET", "/comfy/workflows")
+        if code == 404:  # agent from before this feature
+            return JSONResponse({"ok": False, "message": f"{pc.name}'s agent is out of date. Re-run the install line on "
+                                 f"{pc.name} to add image generation."}, status_code=502)
+        return reply((code, data))
+
+    @app.post("/api/pcs/{pc_id}/comfy/generate")
+    async def comfy_generate(pc_id: str, req: ComfyGenerateReq):
+        return reply(await call(get_pc(pc_id), "POST", "/comfy/generate", req.model_dump(), timeout=SLOW))
+
+    @app.get("/api/pcs/{pc_id}/comfy/jobs/{prompt_id}")
+    async def comfy_job(pc_id: str, prompt_id: str):
+        return reply(await call(get_pc(pc_id), "GET", f"/comfy/jobs/{quote(prompt_id, safe='')}"))
+
+    @app.post("/api/pcs/{pc_id}/comfy/cancel")
+    async def comfy_cancel(pc_id: str, req: ComfyCancelReq):
+        return reply(await call(get_pc(pc_id), "POST", "/comfy/cancel", req.model_dump()))
+
+    @app.get("/api/pcs/{pc_id}/comfy/image")
+    async def comfy_image(pc_id: str, filename: str, subfolder: str = "", type: str = "output",
+                          download: bool = False):
+        pc = get_pc(pc_id)
+        try:
+            r = await app.state.http.get(
+                f"{pc.url}/api/v1/comfy/image", params={"filename": filename, "subfolder": subfolder, "type": type},
+                headers={"Authorization": f"Bearer {pc.token}"}, timeout=IMAGE_TIMEOUT)
+        except httpx.HTTPError:
+            return JSONResponse({"ok": False, "message": f"Can't reach {pc.name}."}, status_code=502)
+        ctype = r.headers.get("content-type", "").split(";")[0].strip().lower()
+        if r.status_code != 200 or ctype not in SAFE_IMAGE_TYPES:
+            return JSONResponse({"ok": False, "message": "Couldn't load the image."}, status_code=502)
+        headers = {}
+        if download:
+            safe = "".join(ch for ch in filename if ch.isalnum() or ch in "._-") or "image.png"
+            headers["Content-Disposition"] = f'attachment; filename="{safe}"'
+        return Response(r.content, media_type=ctype, headers=headers)
 
     return app
 
