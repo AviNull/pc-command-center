@@ -18,6 +18,9 @@ body { padding: env(safe-area-inset-top) 12px calc(24px + env(safe-area-inset-bo
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 16px; margin: 12px 0; }
 .card.offline .needs-online { opacity: .35; pointer-events: none; }
+.wake-row { display: none; margin: 10px 0; }
+.card.offline .wake-row { display: block; }
+.btn.wake { background: #3a3218; border-color: #7a6524; color: #ffe9a8; }
 .card-head { display: flex; align-items: center; gap: 10px; }
 .card-head h2 { margin: 0; font-size: 1.35rem; flex: 1; }
 .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--muted); flex: none; }

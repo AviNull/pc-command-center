@@ -10,7 +10,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, config
+from . import __version__, config, wol
 
 log = logging.getLogger("pcpage")
 STATIC = Path(__file__).parent / "static"
@@ -51,7 +51,8 @@ FORBIDDEN_PAGE = """<!doctype html><meta name=viewport content="width=device-wid
 <p style="color:#9aa">Your address was {ip}.</p>"""
 
 
-def create_app(settings: config.Settings, transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
+def create_app(settings: config.Settings, transport: httpx.AsyncBaseTransport | None = None,
+               wol_send: Callable[[str, str | None], list[str]] = wol.send) -> FastAPI:
     pcs = {pc.id: pc for pc in settings.pcs}
 
     @asynccontextmanager
@@ -124,7 +125,8 @@ def create_app(settings: config.Settings, transport: httpx.AsyncBaseTransport | 
 
     @app.get("/api/pcs")
     def list_pcs():
-        return {"pcs": [{"id": p.id, "name": p.name} for p in settings.pcs], "problems": settings.problems}
+        return {"pcs": [{"id": p.id, "name": p.name, "can_wake": bool(p.mac)} for p in settings.pcs],
+                "problems": settings.problems}
 
     @app.get("/api/pcs/{pc_id}/overview")
     async def overview(pc_id: str):
@@ -151,6 +153,20 @@ def create_app(settings: config.Settings, transport: httpx.AsyncBaseTransport | 
         if not req.confirm:
             return JSONResponse({"ok": False, "message": "Not confirmed, so nothing happened."}, status_code=400)
         return reply(await call(get_pc(pc_id), "POST", "/power", req.model_dump()))
+
+    @app.post("/api/pcs/{pc_id}/wake")
+    async def wake(pc_id: str):
+        pc = get_pc(pc_id)
+        if not pc.mac:
+            return JSONResponse({"ok": False, "message": f"Wake isn't set up for {pc.name} (no PC_MAC setting)."},
+                                status_code=400)
+        try:
+            sent = await asyncio.to_thread(wol_send, pc.mac, pc.wol_broadcast)
+        except OSError as e:
+            log.warning("wake %s failed: %s", pc.name, e)
+            return JSONResponse({"ok": False, "message": f"Couldn't send the wake signal: {e}"}, status_code=500)
+        log.info("wake packet for %s (%s) sent to %s", pc.name, pc.mac, ", ".join(sent))
+        return {"ok": True, "message": f"Wake signal sent. {pc.name} usually shows up in 30 to 60 seconds."}
 
     @app.get("/api/pcs/{pc_id}/rc")
     async def rc_info(pc_id: str):
