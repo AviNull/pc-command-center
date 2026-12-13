@@ -20,6 +20,9 @@ class Service:
     workdir: str = ""  # folder the start command runs in (blank = your home folder)
     stop_timeout: int = 20  # seconds to wait for a clean exit before force-stopping
     controls: bool = True  # show Start/Stop buttons for it
+    unit: str = ""  # a systemd user service to start/stop (blank = look for a usual one)
+    stop: str = ""  # optional shell command that stops it (default: stop its unit / its processes)
+    conflicts: list[str] = field(default_factory=list)  # app names to stop first (e.g. sharing the GPU)
 
     @property
     def id(self) -> str:
@@ -64,6 +67,9 @@ def load(path: Path = DEFAULT_PATH) -> Config:
             workdir=str(Path(s["workdir"]).expanduser()) if s.get("workdir") else "",
             stop_timeout=max(1, min(int(s.get("stop_timeout", 20)), 300)),
             controls=bool(s.get("controls", True)),
+            unit=str(s.get("unit", "")).strip(),
+            stop=str(s.get("stop", "")).strip(),
+            conflicts=[str(c) for c in s.get("conflicts", [])],
         )
         for s in raw.get("services", [])
     ] or DEFAULT_SERVICES

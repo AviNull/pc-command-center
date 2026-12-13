@@ -4,11 +4,25 @@ Each PC card shows your AI apps (ComfyUI, Kobold, Lumiverse) with a **Start** or
 
 ## How the PC knows how to start each app
 
-You don't have to type anything. The agent works it out in this order:
+You don't have to type anything. The agent uses the first of these that fits:
 
-1. **You started it once.** While the agent is running, start the app the way you normally do (terminal, script, whatever). Within a minute the agent notices it and remembers the exact command, folder and settings. From then on the phone's Start button runs it the same way.
-2. **A standard install.** For example `~/ComfyUI` (or `~/AI/ComfyUI`) with a `venv` folder inside, or `~/Lumiverse` with its `start.sh`.
-3. **You wrote it down.** Add a `start` line to the app in `~/.config/pc-agent/config.toml` (see below). This always wins.
+1. **You wrote it down.** A `start` (or `unit`) line for the app in `~/.config/pc-agent/config.toml` (see below).
+2. **Your own systemd service.** If `comfyui.service`, `koboldcpp.service` or `lumiverse.service` exists in `~/.config/systemd/user`, Start and Stop just start and stop that service. (This is how Redline runs ComfyUI and Kobold.)
+3. **You started it once.** While the agent is running, start the app the way you normally do. Within a minute the agent notices it and remembers the exact command, folder and settings.
+4. **A standard install.** For example `~/ComfyUI` with a `venv` folder inside, or `~/Projects/Lumiverse` with its `start.sh` (started with `--no-runner`, since the runner screen needs a real terminal).
+
+## Apps that share the graphics card
+
+Some apps can't run together (ComfyUI and Kobold each need most of Redline's 16 GB of VRAM). The page shows "Shares the graphics card with ..." under them, and tapping **Start** on one asks first, then stops the other one before starting.
+
+The agent knows which apps clash from `Conflicts=` in the systemd service files, or from a `conflicts` line in the settings:
+
+```toml
+[[services]]
+name = "ComfyUI"
+port = 8188
+conflicts = ["Kobold"]
+```
 
 **Kobold note:** if you open Kobold with its setup window, the phone can't click through that window. In the window, pick your model and settings, click **Save Config**, save the `.kcpps` file next to the koboldcpp file, then click **Launch**. The Start button then loads that saved config.
 
@@ -32,6 +46,10 @@ match = ["comfyui"]
 start = "./venv/bin/python main.py --listen 127.0.0.1"
 workdir = "~/ComfyUI"
 stop_timeout = 20   # seconds to wait for a clean exit before forcing it
+# or, to use a systemd user service you already have:
+# unit = "comfyui.service"
+# optional extra stop command (runs before the normal stop):
+# stop = "pkill -f 'bun --smol src/index.ts'"
 ```
 
 Then: `systemctl --user restart pc-agent`
@@ -40,10 +58,10 @@ Add more apps the same way (any name, its port, and a word from its command line
 
 ## Where apps run and where their output goes
 
-Apps started from the phone run as their own background service (`pcapp-comfyui`, `pcapp-kobold`, `pcapp-lumiverse`), so updating or restarting the agent doesn't stop them. See what an app printed:
+Apps with their own service log to it (`journalctl --user -u koboldcpp.service`). Other apps started from the phone run as a background service the agent makes (`pcapp-lumiverse` and so on), so updating or restarting the agent doesn't stop them. See what an app printed:
 
 ```bash
-journalctl --user -u pcapp-comfyui -n 50 --no-pager
+journalctl --user -u pcapp-lumiverse -n 50 --no-pager
 ```
 
 **Stop** asks the app to close (like Ctrl+C), waits up to `stop_timeout` seconds, then forces it. It works whether the app was started from the phone or by hand.

@@ -6,16 +6,8 @@ import time
 import pytest
 
 from pcagent import apps, config
+from pcagent.util import CmdResult
 from pcagent.config import Service
-
-
-@pytest.fixture(autouse=True)
-def isolated(tmp_path, monkeypatch):
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setattr(apps, "HOME", home)
-    monkeypatch.setattr(apps, "STATE_FILE", tmp_path / "state" / "apps.json")
-    return home
 
 
 def test_ids_and_defaults():
@@ -34,8 +26,10 @@ def test_config_reads_start_options(tmp_path):
 
 
 def test_unknown_app_has_no_plan():
-    assert apps.plan(Service("Kobold", 5001, ["kobold"])) is None
-    r = apps.start([Service("Kobold", 5001, ["kobold"])], "kobold")
+    # A unique match word: any shell whose command mentions "kobold" would count as running.
+    svc = Service("Kobold", 59999, ["pctest-no-such-kobold"])
+    assert apps.plan(svc) is None
+    r = apps.start([svc], "kobold")
     assert not r["ok"] and "don't know how" in r["message"]
     assert not apps.start([], "nope")["ok"]
 
@@ -75,7 +69,7 @@ def test_lumiverse_found(isolated):
     (d / "start.sh").write_text("")
     (d / "package.json").write_text("{}")
     p = apps.plan(Service("Lumiverse", 7860, ["lumiverse"]))
-    assert p["argv"] == ["bash", "./start.sh"] and p["cwd"] == str(d)
+    assert p["argv"] == ["bash", "./start.sh", "--no-runner"] and p["cwd"] == str(d)
 
 
 def test_absolute_keeps_venv_path(tmp_path):
@@ -137,3 +131,63 @@ def test_forced_stop(tmp_path):
     assert r["ok"] and "forced" in r["message"]
     proc.wait(timeout=5)  # psutil may already have reaped it, so the code isn't meaningful
     assert not apps.Snapshot().hit(svc)
+
+
+def test_learned_lumiverse_gets_no_runner():
+    apps._save_learned({"lumiverse": {"argv": ["/usr/bin/bash", "./start.sh"], "cwd": "/x", "env": {}}})
+    assert apps.plan(Service("Lumiverse", 7860, ["lumiverse"]))["argv"][-1] == "--no-runner"
+
+
+def test_own_systemd_service_wins_over_learned(isolated, monkeypatch):
+    units = isolated / ".config" / "systemd" / "user"
+    units.mkdir(parents=True)
+    (units / "comfyui.service").write_text("[Service]\nExecStart=/bin/true\n")
+    monkeypatch.setattr(apps, "UNIT_DIRS", (str(units),))
+    apps._save_learned({"comfyui": {"argv": ["/x/python", "main.py"], "cwd": "/x", "env": {}}})
+    p = apps.plan(Service("ComfyUI", 8188, ["comfyui"]))
+    assert p["source"] == "service" and p["unit"] == "comfyui.service"
+    assert apps.own_unit(Service("Other", unit="thing")) == "thing.service"
+
+
+def test_conflicts_from_config_go_both_ways(monkeypatch):
+    monkeypatch.setattr(apps, "_unit_show", lambda unit, *props: {})
+    comfy = Service("ComfyUI", 8188, conflicts=["Kobold"])
+    kobold = Service("Kobold", 5001)
+    lumi = Service("Lumiverse", 7860)
+    svcs = [comfy, kobold, lumi]
+    units = {s.id: None for s in svcs}
+    assert [o.name for o in apps.conflicts_of(comfy, svcs, units)] == ["Kobold"]
+    assert [o.name for o in apps.conflicts_of(kobold, svcs, units)] == ["ComfyUI"]
+    assert apps.conflicts_of(lumi, svcs, units) == []
+
+
+def test_conflicts_from_systemd(monkeypatch):
+    shown = {"comfyui.service": {"Conflicts": "", "ConflictedBy": "koboldcpp.service shutdown.target"},
+             "koboldcpp.service": {"Conflicts": "comfyui.service shutdown.target", "ConflictedBy": ""}}
+    monkeypatch.setattr(apps, "_unit_show", lambda unit, *props: shown[unit])
+    comfy, kobold = Service("ComfyUI", 8188), Service("Kobold", 5001)
+    units = {"comfyui": "comfyui.service", "kobold": "koboldcpp.service"}
+    assert [o.name for o in apps.conflicts_of(comfy, [comfy, kobold], units)] == ["Kobold"]
+    assert [o.name for o in apps.conflicts_of(kobold, [comfy, kobold], units)] == ["ComfyUI"]
+
+
+def test_start_stops_conflicting_app_first(monkeypatch):
+    comfy = Service("ComfyUI", 8188, conflicts=["Kobold"])
+    kobold = Service("Kobold", 5001)
+    calls = []
+    up = {"comfyui": False, "kobold": True}
+    monkeypatch.setattr(apps, "own_unit", lambda s: {"comfyui": "comfyui.service", "kobold": "koboldcpp.service"}[s.id])
+    monkeypatch.setattr(apps, "_unit_show", lambda unit, *props: {})
+    monkeypatch.setattr(apps, "_is_up", lambda s, unit=None: up[s.id])
+    def fake_stop(svcs, app_id):
+        calls.append(("stop", app_id))
+        up[app_id] = False
+        return {"ok": True, "message": "stopped"}
+    monkeypatch.setattr(apps, "stop", fake_stop)
+    monkeypatch.setattr(apps, "run", lambda cmd, timeout=10: calls.append(tuple(cmd)) or CmdResult(True, 0, "", ""))
+    monkeypatch.setattr(apps, "_port_open", lambda port: True)
+    monkeypatch.setattr(apps.time, "sleep", lambda s: None)
+    r = apps.start([comfy, kobold], "comfyui")
+    assert r["ok"] and r["message"].startswith("Stopped Kobold first.")
+    assert calls[0] == ("stop", "kobold")
+    assert ("systemctl", "--user", "start", "--no-block", "comfyui.service") in calls

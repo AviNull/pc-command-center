@@ -113,12 +113,16 @@ class Snapshot:
         self.listeners = _listeners()
 
     def hit(self, svc: Service) -> psutil.Process | None:
-        """The process that IS the app: the one on its port, else one matching its words."""
-        if svc.port and svc.port in self.listeners:
-            try:
-                return psutil.Process(self.listeners[svc.port])
-            except psutil.Error:
-                pass
+        """The process that IS the app: the one listening on its port. Only apps without a
+        port are found by words in their command line, because words also match things
+        like `journalctl -u koboldcpp` or an editor with the app's script open."""
+        if svc.port:
+            if svc.port in self.listeners:
+                try:
+                    return psutil.Process(self.listeners[svc.port])
+                except psutil.Error:
+                    pass
+            return None
         if svc.match:
             for p, argv in self.procs:
                 if _matches(svc, argv) and p.pid != os.getpid():
@@ -255,7 +259,7 @@ def _find_comfy(svc: Service) -> dict | None:
 def _find_lumiverse(_svc: Service) -> dict | None:
     for d in _dirs("Lumiverse"):
         if (d / "start.sh").exists() and (d / "package.json").exists():
-            return {"argv": ["bash", "./start.sh"], "cwd": str(d)}
+            return {"argv": ["bash", "./start.sh", "--no-runner"], "cwd": str(d)}
     return None
 
 
@@ -290,6 +294,71 @@ def _finder(svc: Service):
     return FINDERS[k] if k else None
 
 
+# ---------------- systemd user services ----------------
+
+UNIT_DIRS = ("~/.config/systemd/user", "/etc/systemd/user", "/usr/lib/systemd/user")
+UNIT_GUESSES = {
+    "comfy": ["comfyui.service", "comfy.service"],
+    "kobold": ["koboldcpp.service", "kobold.service"],
+    "lumiverse": ["lumiverse.service"],
+}
+
+
+def _unit_file_exists(unit: str) -> bool:
+    return any((Path(d).expanduser() / unit).is_file() for d in UNIT_DIRS)
+
+
+def own_unit(svc: Service) -> str | None:
+    """The user's own systemd service for this app: `unit = ...` in config, or a usual name."""
+    if svc.unit:
+        return svc.unit if svc.unit.endswith(".service") else f"{svc.unit}.service"
+    for u in UNIT_GUESSES.get(_kind(svc) or "", []):
+        if _unit_file_exists(u):
+            return u
+    return None
+
+
+def unit_name(svc: Service) -> str:
+    """The unit the agent itself starts apps in when there's no service of your own."""
+    return f"{UNIT_PREFIX}{svc.id}"
+
+
+def _unit_show(unit: str, *props: str) -> dict[str, str]:
+    r = run(["systemctl", "--user", "show", unit, *[f"--property={p}" for p in props]], timeout=5)
+    out = {}
+    for line in r.stdout.splitlines() if r.ok else []:
+        k, _, v = line.partition("=")
+        out[k] = v
+    return out
+
+
+def unit_state(unit: str) -> str:
+    """active / activating / deactivating / inactive / failed ('' if systemd can't say)."""
+    return _unit_show(unit, "ActiveState").get("ActiveState", "")
+
+
+def unit_active(svc: Service) -> bool:
+    return unit_state(f"{unit_name(svc)}.service") in ("active", "activating")
+
+
+def unit_log(unit: str, lines: int = 15) -> list[str]:
+    r = run(["journalctl", "--user", "-u", unit, "-n", str(lines), "-o", "cat", "--no-pager"], timeout=5)
+    return [ln for ln in r.stdout.splitlines() if ln.strip()][-lines:] if r.ok else []
+
+
+def conflicts_of(svc: Service, svcs: list[Service], units: dict[str, str | None]) -> list[Service]:
+    """Apps that can't run at the same time as this one: listed in config, or systemd Conflicts=."""
+    names = {c.lower() for c in svc.conflicts}
+    mine = units.get(svc.id)
+    if mine:
+        props = _unit_show(mine, "Conflicts", "ConflictedBy")
+        conflicting_units = set(" ".join(props.values()).split())
+        names |= {o.name.lower() for o in svcs if units.get(o.id) in conflicting_units}
+    # Conflicts go both ways, even when only one side wrote them down.
+    names |= {o.name.lower() for o in svcs if svc.name.lower() in {c.lower() for c in o.conflicts}}
+    return [o for o in svcs if o.id != svc.id and (o.name.lower() in names or o.id in names)]
+
+
 # ---------------- the start plan ----------------
 
 def _base_path() -> str:
@@ -297,17 +366,27 @@ def _base_path() -> str:
     return os.pathsep.join([*extra, "/usr/local/bin", "/usr/bin", "/bin"])
 
 
-def plan(svc: Service, learned: dict | None = None) -> dict | None:
-    """How this app would be started, or None if the agent doesn't know yet."""
+def plan(svc: Service, learned: dict | None = None, unit: str | None | bool = False) -> dict | None:
+    """How this app would be started, or None if the agent doesn't know yet.
+
+    Order: start command in config > your own systemd service > remembered > standard install."""
     if svc.start:
         return {"source": "config", "argv": ["bash", "-lc", svc.start],
                 "cwd": svc.workdir or str(HOME), "env": {}, "shown": svc.start}
+    if unit is False:
+        unit = own_unit(svc)
+    if unit:
+        return {"source": "service", "unit": unit, "shown": f"systemctl --user start {unit}", "cwd": str(HOME)}
     rec = (learned if learned is not None else _load_learned()).get(svc.id)
-    if rec and _kind(svc) == "kobold" and len(rec.get("argv") or []) < 2:
+    kind = _kind(svc)
+    if rec and kind == "kobold" and len(rec.get("argv") or []) < 2:
         rec = None  # opened Kobold's setup window: that can't be clicked from a phone
     if rec and rec.get("argv"):
-        return {"source": "learned", "argv": rec["argv"], "cwd": rec.get("cwd") or str(HOME),
-                "env": rec.get("env") or {}, "shown": shlex.join(rec["argv"])}
+        argv = list(rec["argv"])
+        if kind == "lumiverse" and any(a.endswith("start.sh") for a in argv) and "--no-runner" not in argv:
+            argv.append("--no-runner")  # the runner's screen needs a real terminal
+        return {"source": "learned", "argv": argv, "cwd": rec.get("cwd") or str(HOME),
+                "env": rec.get("env") or {}, "shown": shlex.join(argv)}
     finder = _finder(svc)
     found = finder(svc) if finder else None
     if found:
@@ -315,44 +394,43 @@ def plan(svc: Service, learned: dict | None = None) -> dict | None:
     return None
 
 
-def unit_name(svc: Service) -> str:
-    return f"{UNIT_PREFIX}{svc.id}"
-
-
-def unit_active(svc: Service) -> bool:
-    r = run(["systemctl", "--user", "is-active", "--quiet", f"{unit_name(svc)}.service"], timeout=5)
-    return r.ok
-
-
-def unit_log(svc: Service, lines: int = 15) -> list[str]:
-    r = run(["journalctl", "--user", "-u", f"{unit_name(svc)}.service", "-n", str(lines), "-o", "cat",
-             "--no-pager"], timeout=5)
-    return [ln for ln in r.stdout.splitlines() if ln.strip()][-lines:] if r.ok else []
+def _state(svc: Service, snap: Snapshot, unit: str | None) -> tuple[str, psutil.Process | None, bool]:
+    """('running' | 'starting' | 'stopped', the app's process, port open)."""
+    hit = snap.hit(svc)
+    port_up = bool(svc.port) and (svc.port in snap.listeners or _port_open(svc.port))
+    if port_up or (hit is not None and not svc.port):
+        return "running", hit, port_up
+    for u in filter(None, [unit, f"{unit_name(svc)}.service"]):
+        if unit_state(u) in ("active", "activating", "reloading"):
+            return "starting", hit, port_up  # service is up but not answering yet (loading a model)
+    return ("starting" if hit is not None else "stopped"), hit, port_up
 
 
 def inspect(svcs: list[Service], snap: Snapshot | None = None, remember: bool = True) -> list[dict]:
     """Running state for each app, plus whether it can be started/stopped. Learns as it goes."""
     snap = snap or Snapshot()
+    units = {s.id: own_unit(s) for s in svcs}
     out = []
     for s in svcs:
-        hit = snap.hit(s)
-        port_up = bool(s.port) and (s.port in snap.listeners or _port_open(s.port))
-        if hit is not None and remember and s.controls and not s.start:
+        state, hit, port_up = _state(s, snap, units[s.id])
+        if hit is not None and remember and s.controls and not s.start and not units[s.id]:
             try:
                 learn(s, find_root(s, hit))
             except Exception:  # learning is a bonus; never break status for it
                 pass
-        p = plan(s) if s.controls else None
+        p = plan(s, unit=units[s.id]) if s.controls else None
         out.append({
             "id": s.id,
             "name": s.name,
-            "running": hit is not None or port_up,
+            "running": state != "stopped",
+            "state": state,
             "pid": hit.pid if hit is not None else None,
             "port": s.port,
             "port_open": port_up,
             "controls": s.controls,
             "can_start": p is not None,
             "start_source": p["source"] if p else None,
+            "conflicts": [o.name for o in conflicts_of(s, svcs, units)] if s.controls else [],
         })
     return out
 
@@ -361,18 +439,19 @@ def _get(svcs: list[Service], app_id: str) -> Service | None:
     return next((s for s in svcs if s.id == app_id), None)
 
 
-def _is_up(svc: Service) -> bool:
-    snap = Snapshot()
-    return snap.hit(svc) is not None or (bool(svc.port) and _port_open(svc.port))
+def _is_up(svc: Service, unit: str | None = None) -> bool:
+    return _state(svc, Snapshot(), unit)[0] != "stopped"
 
 
 def start(svcs: list[Service], app_id: str, wait: float = 15) -> dict:
     svc = _get(svcs, app_id)
     if not svc or not svc.controls:
         return {"ok": False, "message": "Unknown app."}
-    if _is_up(svc):
+    units = {s.id: own_unit(s) for s in svcs}
+    unit = units[svc.id]
+    if _is_up(svc, unit):
         return {"ok": True, "message": f"{svc.name} is already running."}
-    p = plan(svc)
+    p = plan(svc, unit=unit)
     if not p:
         return {"ok": False, "message": (
             f"I don't know how to start {svc.name} on this PC yet. Start it once the way you normally do "
@@ -380,28 +459,42 @@ def start(svcs: list[Service], app_id: str, wait: float = 15) -> dict:
     if not Path(p["cwd"]).is_dir():
         return {"ok": False, "message": f"{svc.name}'s folder is missing: {p['cwd']}"}
 
-    unit = unit_name(svc)
-    run(["systemctl", "--user", "stop", f"{unit}.service"], timeout=10)  # leftovers from a stuck start
-    run(["systemctl", "--user", "reset-failed", f"{unit}.service"], timeout=5)
-    env = {"PATH": _base_path(), **p["env"]}
-    cmd = ["systemd-run", "--user", f"--unit={unit}", "--collect", "--quiet",
-           f"--description=PC Command Center: {svc.name}", f"--working-directory={p['cwd']}",
-           "-p", f"TimeoutStopSec={svc.stop_timeout}",
-           *[f"--setenv={k}={v}" for k, v in env.items() if "\n" not in v and "\n" not in k],
-           "--", *p["argv"]]
-    r = run(cmd, timeout=15)
+    # Apps that share the graphics card: stop them first so this one has room.
+    stopped = []
+    for other in conflicts_of(svc, svcs, units):
+        if _is_up(other, units[other.id]):
+            r = stop(svcs, other.id)
+            if not r["ok"]:
+                return {"ok": False, "message": f"Couldn't stop {other.name} first, so {svc.name} wasn't started. {r['message']}"}
+            stopped.append(other.name)
+    first = f"Stopped {' and '.join(stopped)} first. " if stopped else ""
+
+    if p["source"] == "service":
+        log_unit = p["unit"]
+        run(["systemctl", "--user", "reset-failed", log_unit], timeout=5)
+        r = run(["systemctl", "--user", "start", "--no-block", log_unit], timeout=30)
+    else:
+        log_unit = f"{unit_name(svc)}.service"
+        run(["systemctl", "--user", "stop", log_unit], timeout=10)  # leftovers from a stuck start
+        run(["systemctl", "--user", "reset-failed", log_unit], timeout=5)
+        env = {"PATH": _base_path(), **p["env"]}
+        r = run(["systemd-run", "--user", f"--unit={unit_name(svc)}", "--collect", "--quiet",
+                 f"--description=PC Command Center: {svc.name}", f"--working-directory={p['cwd']}",
+                 "-p", f"TimeoutStopSec={svc.stop_timeout}",
+                 *[f"--setenv={k}={v}" for k, v in env.items() if "\n" not in v and "\n" not in k],
+                 "--", *p["argv"]], timeout=15)
     if not r.ok:
-        return {"ok": False, "message": f"Couldn't start {svc.name}.", "detail": (r.stderr or r.stdout).strip()}
+        return {"ok": False, "message": f"{first}Couldn't start {svc.name}.", "detail": (r.stderr or r.stdout).strip()}
 
     deadline = time.time() + wait
     while time.time() < deadline:
         time.sleep(1)
         if svc.port and _port_open(svc.port):
-            return {"ok": True, "message": f"{svc.name} is up.", "source": p["source"]}
-        if not unit_active(svc):
-            return {"ok": False, "message": f"{svc.name} stopped right after starting. The last lines it printed are below.",
-                    "log": unit_log(svc), "source": p["source"]}
-    return {"ok": True, "message": f"{svc.name} is starting. Big models can take a minute or two to load.",
+            return {"ok": True, "message": f"{first}{svc.name} is up.", "source": p["source"]}
+        if unit_state(log_unit) in ("failed", "inactive"):
+            return {"ok": False, "message": f"{first}{svc.name} stopped right after starting. The last lines it printed are below.",
+                    "log": unit_log(log_unit), "source": p["source"]}
+    return {"ok": True, "message": f"{first}{svc.name} is starting. Loading a model can take a minute or two.",
             "source": p["source"]}
 
 
@@ -441,15 +534,17 @@ def stop(svcs: list[Service], app_id: str) -> dict:
     if not svc or not svc.controls:
         return {"ok": False, "message": "Unknown app."}
     forced = 0
-    if unit_active(svc):
-        # systemd sends SIGTERM, then SIGKILL after TimeoutStopSec.
-        run(["systemctl", "--user", "stop", f"{unit_name(svc)}.service"], timeout=svc.stop_timeout + 15)
-    snap = Snapshot()
-    hit = snap.hit(svc)
+    # systemd sends SIGTERM, then SIGKILL after the service's stop timeout.
+    for u in filter(None, [own_unit(svc), f"{unit_name(svc)}.service"]):
+        if unit_state(u) in ("active", "activating", "reloading", "deactivating"):
+            run(["systemctl", "--user", "stop", u], timeout=svc.stop_timeout + 100)
+    if svc.stop:
+        run(["bash", "-lc", svc.stop], timeout=svc.stop_timeout + 10)
+    hit = Snapshot().hit(svc)
     if hit is not None:  # started some other way (a terminal, a script): stop that process tree
         forced = _terminate_tree(find_root(svc, hit), [hit], timeout=svc.stop_timeout)
     time.sleep(0.5)
-    if _is_up(svc):
+    if _is_up(svc, own_unit(svc)):
         return {"ok": False, "message": f"{svc.name} is still running. It may belong to another user or be restarting itself."}
     if forced:
         return {"ok": True, "message": f"{svc.name} stopped (it had to be forced)."}
@@ -463,16 +558,18 @@ def report(svcs: list[Service]) -> str:
     lines = ["", "Apps the phone page can start and stop:", ""]
     for s, row in zip(svcs, rows):
         p = plan(s) if s.controls else None
-        state = "RUNNING" if row["running"] else "stopped"
-        lines.append(f"  {s.name} ({state}, port {s.port or '-'})")
+        lines.append(f"  {s.name} ({row['state'].upper() if row['running'] else 'stopped'}, port {s.port or '-'})")
         if not s.controls:
             lines.append("    Start/Stop buttons are turned off for this one.")
         elif p:
-            how = {"config": "from your settings", "learned": "remembered from when you last ran it",
-                   "found": "found a standard install"}[p["source"]]
+            how = {"config": "from your settings", "service": "your own systemd service",
+                   "learned": "remembered from when you last ran it", "found": "found a standard install"}[p["source"]]
             lines.append(f"    Start button: ready ({how})")
             lines.append(f"    Runs: {p['shown'][:200]}")
-            lines.append(f"    In:   {p['cwd']}")
+            if p["source"] != "service":
+                lines.append(f"    In:   {p['cwd']}")
+            if row["conflicts"]:
+                lines.append(f"    Shares the GPU with {', '.join(row['conflicts'])}: starting it stops them first.")
         elif _kind(s) == "kobold":
             lines.append("    Start button: NOT ready yet. In Kobold's setup window pick your model and")
             lines.append("    settings, click 'Save Config' and save it next to the koboldcpp file, then")
