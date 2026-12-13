@@ -46,7 +46,8 @@ FORBIDDEN_PAGE = """<!doctype html><meta name=viewport content="width=device-wid
 <body style="font:18px system-ui;background:#0f1115;color:#e8e8ea;padding:2rem;max-width:32rem">
 <h2>Open this through Tailscale</h2>
 <p>For safety this page only answers on its Tailscale address (the one starting with <b>100.</b>).</p>
-<p>Turn Tailscale on, then open <b>http://&lt;home-lab Tailscale IP&gt;:{port}</b>.</p>
+<p>Turn Tailscale on, then open the page's <b>https://….ts.net</b> address
+(or <b>http://&lt;home-lab Tailscale IP&gt;:{port}</b>).</p>
 <p style="color:#9aa">Your address was {ip}.</p>"""
 
 

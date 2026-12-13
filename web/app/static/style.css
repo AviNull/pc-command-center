@@ -82,3 +82,4 @@ dialog h2 { margin: 0 0 6px; }
   transition: transform .25s, visibility .25s; visibility: hidden; box-shadow: 0 6px 24px rgba(0,0,0,.4); z-index: 10; }
 #toast.show { transform: translateX(-50%) translateY(0); visibility: visible; }
 #toast.err { background: #5a2027; }
+.ico { display: inline-flex; vertical-align: -0.12em; }

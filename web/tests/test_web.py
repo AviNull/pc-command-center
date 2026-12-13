@@ -154,3 +154,11 @@ def test_lan_client_gets_friendly_page():
     with TestClient(app, client=("192.168.1.50", 5000)) as c:
         r = c.get("/")
         assert r.status_code == 403 and "Tailscale" in r.text
+
+
+def test_tailscale_serve_proxy_is_allowed():
+    """`tailscale serve` on the same box forwards from 127.0.0.1 (even with a LAN X-Forwarded-For)."""
+    app = create_app(config.load(ENV), transport=httpx.MockTransport(FakeAgents()))
+    with TestClient(app, client=("127.0.0.1", 5000)) as c:
+        r = c.get("/api/pcs", headers={"X-Forwarded-For": "192.168.1.50"})
+        assert r.status_code == 200
