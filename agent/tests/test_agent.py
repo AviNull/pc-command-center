@@ -38,7 +38,7 @@ def test_status_shape(client):
     c, _ = client
     j = c.get("/api/v1/status", headers=auth()).json()
     assert j["uptime_seconds"] > 0
-    assert {s["name"] for s in j["services"]} == {"ComfyUI", "Lumiverse"}
+    assert {s["name"] for s in j["services"]} == {"ComfyUI", "Kobold", "Lumiverse"}
     assert set(j["temps"]) == {"cpu_c", "gpu_c", "nvme_c"}
 
 
@@ -114,7 +114,7 @@ def test_config_load(tmp_path):
     p.write_text((Path(__file__).parents[1] / "config.example.toml").read_text().replace(
         "CHANGE-ME-to-a-long-random-string", "x" * 40))
     cfg = config.load(p)
-    assert cfg.port == 8765 and cfg.bind == "tailscale" and len(cfg.services) == 2
+    assert cfg.port == 8765 and cfg.bind == "tailscale" and len(cfg.services) == 3
     assert cfg.rc_roots and cfg.rc_roots[0].endswith("Projects")  # not swallowed by [[services]]
     p.write_text('token = "short"')
     with pytest.raises(SystemExit):

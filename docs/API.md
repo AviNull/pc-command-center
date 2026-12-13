@@ -15,10 +15,22 @@ The control page should call agents from its **server side** (so tokens never re
   "hostname": "redline", "uptime_seconds": 86400, "boot_time": 1797000000,
   "load_avg": [0.5, 0.4, 0.3], "cpu_percent": 7.5, "memory_percent": 41.2, "disk_root_percent": 63.0,
   "temps": {"cpu_c": 48.1, "gpu_c": 41.0, "nvme_c": 39.9},
-  "services": [{"name": "ComfyUI", "running": true, "pid": 1234, "port": 8188, "port_open": true}]
+  "services": [{"id": "comfyui", "name": "ComfyUI", "running": true, "pid": 1234, "port": 8188, "port_open": true,
+                "controls": true, "can_start": true, "start_source": "learned"}]
 }
 ```
 Temps are `null` when a sensor isn't found.
+
+`start_source` is `config`, `learned`, `found`, or `null` (doesn't know how to start it yet). See [APPS.md](APPS.md).
+
+## `GET /apps`
+`{"apps": [...]}`: the same entries as `services` above.
+
+## `POST /apps/start`
+Body `{"app": "comfyui"}`. Starts it as the systemd user unit `pcapp-<id>` and waits up to ~15 s for its port. Returns `{"ok", "message", "source"}`; if it dies right away, `ok: false` plus `log` (last lines it printed).
+
+## `POST /apps/stop`
+Body `{"app": "comfyui"}`. SIGTERM, then SIGKILL after the app's `stop_timeout`. Works for apps started by hand too.
 
 ## `POST /display`
 Body `{"state": "off" | "on"}` → `{"ok": true, "state": "off", "message": "Screens are going dark."}`

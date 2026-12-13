@@ -6,6 +6,7 @@ import hmac
 import logging
 import socket
 import subprocess
+import threading
 import time
 from typing import Literal
 
@@ -14,7 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import __version__, blockers, claude_rc, comfy, config, display, power, status
+from . import __version__, apps, blockers, claude_rc, comfy, config, display, power, status
 
 log = logging.getLogger("pcagent")
 
@@ -42,6 +43,9 @@ class ComfyGenerateReq(BaseModel):
 
 class ComfyCancelReq(BaseModel):
     prompt_id: str
+
+class AppReq(BaseModel):
+    app: str = Field(max_length=64)
 
 
 
@@ -97,6 +101,18 @@ def create_app(cfg: config.Config, comfy_client: comfy.Comfy | None = None) -> F
     async def rc_stop(req: RcStopReq):
         return await run_in_threadpool(claude_rc.stop_session, req.session)
 
+    @app.get("/api/v1/apps", dependencies=[Depends(auth)])
+    async def apps_list():
+        return {"apps": await run_in_threadpool(apps.inspect, cfg.services)}
+
+    @app.post("/api/v1/apps/start", dependencies=[Depends(auth)])
+    async def apps_start(req: AppReq):
+        return await run_in_threadpool(apps.start, cfg.services, req.app)
+
+    @app.post("/api/v1/apps/stop", dependencies=[Depends(auth)])
+    async def apps_stop(req: AppReq):
+        return await run_in_threadpool(apps.stop, cfg.services, req.app)
+
     @app.get("/api/v1/comfy/workflows", dependencies=[Depends(auth)])
     async def comfy_workflows():
         return await run_in_threadpool(cui.info)
@@ -143,12 +159,26 @@ def resolve_bind(bind: str) -> str:
         time.sleep(5)
 
 
+def watch_apps(cfg: config.Config, every: float = 60) -> None:
+    """Look for running apps once a minute so the agent learns how you start them,
+    even when the phone page isn't open."""
+    def loop():
+        while True:
+            try:
+                apps.inspect(cfg.services)
+            except Exception:
+                log.exception("app check failed")
+            time.sleep(every)
+    threading.Thread(target=loop, name="app-watch", daemon=True).start()
+
+
 def main() -> None:
     import uvicorn
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     cfg = config.load()
     host = resolve_bind(cfg.bind)
+    watch_apps(cfg)
     log.info("PC agent %s listening on http://%s:%d", __version__, host, cfg.port)
     uvicorn.run(create_app(cfg), host=host, port=cfg.port, log_level="info")
 

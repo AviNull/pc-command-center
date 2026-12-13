@@ -90,7 +90,8 @@ class PcCard {
     this.dot = el("span", { class: "dot" });
     this.sub = el("div", { class: "sub" }, "Checking…");
     this.chips = el("div", { class: "chips" });
-    this.services = el("div", { class: "chips" });
+    this.services = el("div", { class: "apps" });
+    this.appMsg = el("div");
 
     const offBtn = el("button", { class: "btn primary", onclick: (e) => this.display(e.currentTarget, "off") }, "🌙 Screens off");
     const onBtn = el("button", { class: "btn", onclick: (e) => this.display(e.currentTarget, "on") }, "☀️ Screens on");
@@ -115,7 +116,7 @@ class PcCard {
 
     this.root = el("section", { class: "card offline" },
       el("div", { class: "card-head" }, this.dot, el("h2", {}, name)),
-      this.sub, this.wakeRow, this.chips, this.services,
+      this.sub, this.wakeRow, this.chips, this.services, this.appMsg,
       el("div", { class: "row needs-online" }, offBtn, onBtn),
       el("div", { class: "needs-online" }, whyBtn, this.blockersBody),
       rc, power);
@@ -145,11 +146,75 @@ class PcCard {
       ...[temp("CPU", t.cpu_c), temp("GPU", t.gpu_c), temp("NVMe", t.nvme_c)].filter(Boolean),
       s.cpu_percent != null ? el("span", { class: "chip" }, `CPU ${Math.round(s.cpu_percent)}%`) : "",
       s.memory_percent != null ? el("span", { class: "chip" }, `RAM ${Math.round(s.memory_percent)}%`) : "");
+    const chips = el("div", { class: "chips" });
     for (const svc of s.services || []) {
+      if (svc.id && svc.controls) { this.services.append(this.appRow(svc)); continue; }
       const port = svc.port ? ` :${svc.port}` : "";
       const label = svc.running ? `${svc.name} running${port}` : `${svc.name} stopped`;
-      this.services.append(el("span", { class: "chip " + (svc.running ? "run" : "stop") }, label));
+      chips.append(el("span", { class: "chip " + (svc.running ? "run" : "stop") }, label));
     }
+    if (chips.childElementCount) this.services.append(chips);
+  }
+
+  // One line per app: ● ComfyUI  running :8188  [Stop]
+  appRow(svc) {
+    const pending = this.appPending && this.appPending[svc.id];
+    let btn;
+    if (svc.running) {
+      btn = el("button", { class: "btn app-btn", onclick: (e) => this.stopApp(e.currentTarget, svc) }, "Stop");
+    } else if (svc.can_start) {
+      btn = el("button", { class: "btn primary app-btn", onclick: (e) => this.startApp(e.currentTarget, svc) }, "Start");
+    } else {
+      btn = el("button", { class: "btn app-btn", onclick: () => this.showAppHelp(svc) }, "Set up");
+    }
+    if (pending) { btn.disabled = true; btn.classList.add("busy"); }
+    const state = svc.running ? `running${svc.port ? " :" + svc.port : ""}` : (pending === "start" ? "starting…" : "stopped");
+    return el("div", { class: "app-row" },
+      el("span", { class: "dot inline " + (svc.running ? "on" : "") }),
+      el("span", { class: "app-name" }, svc.name, el("span", { class: "small muted" }, " " + state)),
+      btn);
+  }
+
+  setPending(id, what) {
+    this.appPending = this.appPending || {};
+    if (what) this.appPending[id] = what; else delete this.appPending[id];
+  }
+
+  async startApp(btn, svc) {
+    this.appMsg.replaceChildren();
+    this.setPending(svc.id, "start");
+    await busy(btn, async () => {
+      const r = await api(`${this.base}/apps/start`, { app: svc.id });
+      report(r, `${svc.name} started.`);
+      if (r.log && r.log.length) {
+        this.appMsg.replaceChildren(el("div", { class: "panel" },
+          el("p", { class: "verdict bad" }, `${svc.name} didn't stay running. Last lines it printed:`),
+          el("pre", { class: "tail" }, r.log.join("\n")),
+          el("button", { class: "btn wide", onclick: () => this.appMsg.replaceChildren() }, "Hide")));
+      }
+    });
+    this.setPending(svc.id, null);
+    await this.refresh();
+  }
+
+  async stopApp(btn, svc) {
+    const ok = await confirmBox(`Stop ${svc.name}?`,
+      "Anything it's in the middle of (an image, a reply) gets cut off.", "Stop");
+    if (!ok) return;
+    this.setPending(svc.id, "stop");
+    await busy(btn, async () => report(await api(`${this.base}/apps/stop`, { app: svc.id }), `${svc.name} stopped.`));
+    this.setPending(svc.id, null);
+    await this.refresh();
+  }
+
+  showAppHelp(svc) {
+    const kobold = /kobold/i.test(svc.name);
+    this.appMsg.replaceChildren(el("div", { class: "panel" },
+      el("p", { class: "verdict bad" }, `${this.pc.name} doesn't know how to start ${svc.name} yet.`),
+      el("p", { class: "small" }, kobold
+        ? "On the PC, open Kobold, pick your model and settings, click Save Config (save it next to the koboldcpp file), then Launch. After that the Start button works."
+        : `Start ${svc.name} once on the PC the way you normally do. The PC remembers how within a minute, and then this button turns into Start.`),
+      el("button", { class: "btn wide", onclick: () => this.appMsg.replaceChildren() }, "Got it")));
   }
 
   async wake(btn) {

@@ -9,6 +9,7 @@ import time
 
 import psutil
 
+from . import apps
 from .config import Service
 from .util import run
 
@@ -49,51 +50,8 @@ def temperatures() -> dict:
     return {"cpu_c": cpu, "gpu_c": gpu, "nvme_c": nvme}
 
 
-def _listening_ports() -> set[int]:
-    try:
-        return {
-            c.laddr.port
-            for c in psutil.net_connections(kind="tcp")
-            if c.status == psutil.CONN_LISTEN and c.laddr
-        }
-    except (psutil.Error, OSError):
-        return set()
-
-
-def _port_open(port: int) -> bool:
-    for host in ("127.0.0.1", "::1"):
-        try:
-            with socket.create_connection((host, port), timeout=0.3):
-                return True
-        except OSError:
-            continue
-    return False
-
-
 def services(svcs: list[Service]) -> list[dict]:
-    procs = []
-    for p in psutil.process_iter(["pid", "cmdline"]):
-        try:
-            cmd = " ".join(p.info["cmdline"] or []).lower()
-        except (psutil.Error, TypeError):
-            continue
-        if cmd:
-            procs.append((p.info["pid"], cmd))
-    listening = _listening_ports()
-    out = []
-    for s in svcs:
-        pid = next((pid for pid, cmd in procs if any(m in cmd for m in s.match)), None) if s.match else None
-        port_up = bool(s.port) and (s.port in listening or _port_open(s.port))
-        out.append(
-            {
-                "name": s.name,
-                "running": pid is not None or port_up,
-                "pid": pid,
-                "port": s.port,
-                "port_open": port_up,
-            }
-        )
-    return out
+    return apps.inspect(svcs)
 
 
 def get_status(svcs: list[Service]) -> dict:

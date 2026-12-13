@@ -11,7 +11,8 @@ A phone-friendly control panel for my PCs (Redline and Vector), reachable only o
 |---|---|
 | Displays off/on | Turns the monitors off or wakes them (`kscreen-doctor --dpms`). |
 | Why won't my screen turn off? | Lists what's keeping the PC awake (system inhibitors + KDE power inhibitions) in plain words. |
-| Status | Uptime, CPU/GPU/NVMe temps, load, memory, disk, and whether ComfyUI and Lumiverse are running. |
+| Status | Uptime, CPU/GPU/NVMe temps, load, memory, disk, and whether ComfyUI, Kobold and Lumiverse are running. |
+| Start / stop apps | Start or stop ComfyUI, Kobold and Lumiverse. The PC learns how you start each one. Guide: [docs/APPS.md](docs/APPS.md). |
 | Restart / shut down | Only when the request says `confirm: true`. |
 | Claude Remote Control | Starts `claude remote-control` in a project folder you pick and returns the link. |
 | Generate images | Runs your ComfyUI workflows with a prompt from your phone and sends back the picture. Setup: [docs/COMFYUI.md](docs/COMFYUI.md). |
@@ -33,7 +34,7 @@ Run the same line again any time to update. Your settings are kept.
 File: `~/.config/pc-agent/config.toml` (see [`agent/config.example.toml`](agent/config.example.toml)).
 
 - **Project folders for Claude:** every folder inside `rc_roots` shows up as a choice. Add more roots or single folders in `rc_folders`.
-- **Apps to watch:** the `[[services]]` blocks (ComfyUI on port 8188, Lumiverse on 7860 by default).
+- **Apps to watch and start/stop:** the `[[services]]` blocks (ComfyUI 8188, Kobold 5001, Lumiverse 7860 by default). See [docs/APPS.md](docs/APPS.md).
 - **Hide power buttons:** `allow_power = false`.
 
 After editing: `systemctl --user restart pc-agent`
@@ -43,6 +44,7 @@ After editing: `systemctl --user restart pc-agent`
 ```bash
 systemctl --user status pc-agent                  # is it running?
 journalctl --user -u pc-agent -n 50 --no-pager    # recent logs
+pc-agent-apps                                     # can the phone start each app?
 tmux -L pcagent ls                                # Claude Remote Control sessions
 tmux -L pcagent attach -t <name>                  # peek at one (Ctrl+b then d to leave)
 ```
