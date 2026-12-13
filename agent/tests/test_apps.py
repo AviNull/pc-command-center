@@ -129,10 +129,10 @@ def test_stop_when_not_running_is_fine():
 
 def test_forced_stop(tmp_path):
     word = f"pctest-stubborn-{os.getpid()}"
-    code = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(300)"
-    proc = subprocess.Popen([sys.executable, "-c", code, word], cwd=tmp_path)
+    code = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ready', flush=True); time.sleep(300)"
+    proc = subprocess.Popen([sys.executable, "-c", code, word], cwd=tmp_path, stdout=subprocess.PIPE, text=True)
+    assert proc.stdout.readline().strip() == "ready"  # SIGTERM is ignored from here on
     svc = Service("Stubborn", None, [word], stop_timeout=1)
-    time.sleep(0.5)
     r = apps.stop([svc], "stubborn")
     assert r["ok"] and "forced" in r["message"]
     proc.wait(timeout=5)  # psutil may already have reaped it, so the code isn't meaningful
