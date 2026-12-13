@@ -41,6 +41,7 @@ class Config:
     claude_path: str = ""  # blank = find it automatically
     comfy_url: str = "http://127.0.0.1:8188"
     comfy_workflows: list[str] = field(default_factory=lambda: [str(DEFAULT_WORKFLOWS)])
+    hidden_services: list[str] = field(default_factory=list)
 
 
 DEFAULT_WORKFLOWS = Path("~/ComfyUI Phone Workflows").expanduser()
@@ -72,13 +73,16 @@ def load(path: Path = DEFAULT_PATH) -> Config:
             conflicts=[str(c) for c in s.get("conflicts", [])],
         )
         for s in raw.get("services", [])
-    ] or DEFAULT_SERVICES
+    ] or list(DEFAULT_SERVICES)
+    # `hidden = true`: this PC doesn't have that app, so leave it off the page entirely.
+    hidden = {str(s["name"]) for s in raw.get("services", []) if s.get("hidden")}
     return Config(
         token=token,
         port=int(raw.get("port", 8765)),
         bind=str(raw.get("bind", "tailscale")),
         allow_power=bool(raw.get("allow_power", True)),
-        services=services,
+        services=[s for s in services if s.name not in hidden],
+        hidden_services=sorted(hidden),
         rc_roots=[str(Path(p).expanduser()) for p in raw.get("rc_roots", [])],
         rc_folders=[str(Path(p).expanduser()) for p in raw.get("rc_folders", [])],
         claude_path=str(raw.get("claude_path", "")),

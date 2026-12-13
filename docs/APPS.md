@@ -26,6 +26,18 @@ conflicts = ["Kobold"]
 
 **Kobold note:** if you open Kobold with its setup window, the phone can't click through that window. In the window, pick your model and settings, click **Save Config**, save the `.kcpps` file next to the koboldcpp file, then click **Launch**. The Start button then loads that saved config.
 
+## Only some apps on a PC
+
+If a PC doesn't have an app, hide it from that PC's card. In Konsole on that PC:
+
+```bash
+pc-agent-apps --only ComfyUI          # Vector: just ComfyUI
+pc-agent-apps --only ComfyUI Kobold   # any list of names
+pc-agent-apps --only all              # show everything again
+```
+
+It saves `hidden = true` on the other apps in the settings file and restarts the agent. Refresh the phone page to see it.
+
 ## Check what it knows
 
 In Konsole on the PC:

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import socket
 import time
@@ -581,11 +582,49 @@ def report(svcs: list[Service]) -> str:
     return "\n".join(lines)
 
 
-def main() -> None:
+def set_only(text: str, keep: list[str]) -> tuple[str, list[str]]:
+    """Mark every [[services]] block not named in `keep` as `hidden = true` (and unhide the rest).
+    Works on the file's text so comments and layout stay as they are. Returns (new text, names seen)."""
+    want = {k.strip().lower() for k in keep if k.strip()}
+    parts = re.split(r"(?m)^(?=\[\[services\]\]\s*$)", text)
+    out, seen = [parts[0]], []
+    for block in parts[1:]:
+        m = re.search(r'(?m)^name\s*=\s*"([^"]*)"', block)
+        name = m.group(1) if m else ""
+        seen.append(name)
+        block = re.sub(r"(?m)^hidden\s*=.*\n?", "", block)
+        if m and name.lower() not in want:
+            end = m.end()
+            block = block[:end] + "\nhidden = true" + block[end:]
+        out.append(block)
+    return "".join(out), seen
+
+
+def main(argv: list[str] | None = None) -> None:
+    import argparse
+    import sys
+
     from . import config
 
-    cfg = config.load()
+    ap = argparse.ArgumentParser(prog="pc-agent-apps", description="Show (or choose) the apps on this PC's card.")
+    ap.add_argument("--only", nargs="+", metavar="APP",
+                    help='show only these apps on the page, e.g. --only ComfyUI ("all" shows every app again)')
+    args = ap.parse_args(argv)
+    if args.only:
+        text = config.DEFAULT_PATH.read_text()
+        keep = [] if [a.lower() for a in args.only] == ["all"] else args.only
+        new, seen = set_only(text, keep) if keep else (re.sub(r"(?m)^hidden\s*=.*\n?", "", text), [])
+        unknown = [k for k in keep if k.lower() not in {n.lower() for n in seen}]
+        if unknown:
+            sys.exit(f"Not in your settings: {', '.join(unknown)}. Apps listed there: {', '.join(seen) or 'none'}")
+        config.DEFAULT_PATH.write_text(new)
+        run(["systemctl", "--user", "restart", "pc-agent.service"], timeout=20)
+        print("Saved. The phone page will show: " + (", ".join(keep) if keep else "every app") + ".")
+    cfg = config.load(config.DEFAULT_PATH)
     print(report(cfg.services))
+    if cfg.hidden_services:
+        print(f"  Hidden on this PC: {', '.join(cfg.hidden_services)}  (show them again: pc-agent-apps --only all)")
+        print()
 
 
 if __name__ == "__main__":

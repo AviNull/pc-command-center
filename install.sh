@@ -101,8 +101,13 @@ if [ ! -f "$CONF" ]; then
   chmod 600 "$CONF"
 else
   say "Keeping your existing settings ($CONF)"
-  # Settings files from before the Kobold buttons: add Kobold to the watched apps.
-  if ! grep -qi 'kobold' "$CONF"; then
+  # Settings files from before the Kobold buttons: add Kobold, but only if this PC has it.
+  has_kobold() {
+    [ -f "$HOME/.config/systemd/user/koboldcpp.service" ] && return 0
+    compgen -G "$HOME/koboldcpp*" >/dev/null || compgen -G "$HOME/*/koboldcpp*" >/dev/null \
+      || compgen -G "$HOME/*/bin/koboldcpp*" >/dev/null || compgen -G "$HOME/Downloads/koboldcpp*" >/dev/null
+  }
+  if ! grep -qi 'kobold' "$CONF" && has_kobold; then
     printf '\n[[services]]\nname = "Kobold"\nport = 5001\nmatch = ["kobold"]\n' >> "$CONF"
     echo "Added Kobold (port 5001) to the apps it watches."
   fi
@@ -167,6 +172,7 @@ echo
 echo " Phone image workflows go in: $WF_DIR"
 PYTHONPATH="$APP_DIR/agent" "$APP_DIR/venv/bin/python" -m pcagent.apps 2>/dev/null || true
 echo " (Check this again any time with: pc-agent-apps)"
+echo " (Only want some apps on this PC's card? Example: pc-agent-apps --only ComfyUI)"
 echo
 echo " Copy the Address and Token lines into the chat with Claude."
 echo " Settings: $CONF"
