@@ -41,6 +41,8 @@ body { padding: env(safe-area-inset-top) 12px calc(24px + env(safe-area-inset-bo
 .app-row:first-child { border-top: 0; }
 .app-name { flex: 1; font-weight: 600; }
 .btn.app-btn { min-height: 46px; min-width: 92px; padding: 6px 14px; }
+.app-note { display: block; font-size: .78rem; font-weight: 400; color: var(--muted); margin-top: 2px; }
+.dot.warm { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
 
 .row { display: flex; gap: 10px; margin: 10px 0; }
 .row > * { flex: 1; }

@@ -28,16 +28,19 @@ comfy_workflows = ["~/ComfyUI Phone Workflows"]
 # Running = an open port OR a matching word in the process command line (lowercase).
 #
 # How the Start button knows what to run (first one that applies):
-#   1. start = "..."   a command you write here (runs in bash, in `workdir`).
-#   2. Remembered: start the app yourself once while the agent is running and it
+#   1. start = "..." (runs in bash, in `workdir`) or unit = "x.service" written here.
+#   2. Your own systemd user service: comfyui.service, koboldcpp.service, lumiverse.service.
+#   3. Remembered: start the app yourself once while the agent is running and it
 #      copies the exact command, folder and settings you used.
-#   3. Found: a standard install, like ~/ComfyUI with a venv folder inside.
+#   4. Found: a standard install, like ~/ComfyUI with a venv folder inside.
 # Check what it knows with:  pc-agent-apps
 #
 # Optional per app:
 #   start = "./run.sh --listen"   workdir = "~/ComfyUI"
 #   stop_timeout = 20             (seconds to wait for a clean exit before forcing it)
 #   controls = false              (just show running/stopped, no buttons)
+#   conflicts = ["Kobold"]        (apps to stop first, e.g. sharing the graphics card;
+#                                  systemd Conflicts= lines are picked up automatically)
 [[services]]
 name = "ComfyUI"
 port = 8188

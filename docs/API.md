@@ -16,18 +16,19 @@ The control page should call agents from its **server side** (so tokens never re
   "load_avg": [0.5, 0.4, 0.3], "cpu_percent": 7.5, "memory_percent": 41.2, "disk_root_percent": 63.0,
   "temps": {"cpu_c": 48.1, "gpu_c": 41.0, "nvme_c": 39.9},
   "services": [{"id": "comfyui", "name": "ComfyUI", "running": true, "pid": 1234, "port": 8188, "port_open": true,
-                "controls": true, "can_start": true, "start_source": "learned"}]
+                "state": "running", "controls": true, "can_start": true, "start_source": "service",
+                "conflicts": ["Kobold"]}]
 }
 ```
 Temps are `null` when a sensor isn't found.
 
-`start_source` is `config`, `learned`, `found`, or `null` (doesn't know how to start it yet). See [APPS.md](APPS.md).
+`state` is `running`, `starting` (its service is up but the port isn't answering yet, e.g. loading a model) or `stopped`. `conflicts` lists apps that get stopped first when this one starts (shared GPU). `start_source` is `config`, `service`, `learned`, `found`, or `null` (doesn't know how to start it yet). See [APPS.md](APPS.md).
 
 ## `GET /apps`
 `{"apps": [...]}`: the same entries as `services` above.
 
 ## `POST /apps/start`
-Body `{"app": "comfyui"}`. Starts it as the systemd user unit `pcapp-<id>` and waits up to ~15 s for its port. Returns `{"ok", "message", "source"}`; if it dies right away, `ok: false` plus `log` (last lines it printed).
+Body `{"app": "comfyui"}`. Stops conflicting apps first, then starts the app's own systemd user service if it has one, otherwise runs it as the unit `pcapp-<id>`. Waits up to ~15 s for its port. Returns `{"ok", "message", "source"}`; if it dies right away, `ok: false` plus `log` (last lines it printed).
 
 ## `POST /apps/stop`
 Body `{"app": "comfyui"}`. SIGTERM, then SIGKILL after the app's `stop_timeout`. Works for apps started by hand too.

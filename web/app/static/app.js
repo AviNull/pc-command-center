@@ -147,6 +147,7 @@ class PcCard {
       s.cpu_percent != null ? el("span", { class: "chip" }, `CPU ${Math.round(s.cpu_percent)}%`) : "",
       s.memory_percent != null ? el("span", { class: "chip" }, `RAM ${Math.round(s.memory_percent)}%`) : "");
     const chips = el("div", { class: "chips" });
+    this.lastServices = s.services || [];
     for (const svc of s.services || []) {
       if (svc.id && svc.controls) { this.services.append(this.appRow(svc)); continue; }
       const port = svc.port ? ` :${svc.port}` : "";
@@ -168,10 +169,13 @@ class PcCard {
       btn = el("button", { class: "btn app-btn", onclick: () => this.showAppHelp(svc) }, "Set up");
     }
     if (pending) { btn.disabled = true; btn.classList.add("busy"); }
-    const state = svc.running ? `running${svc.port ? " :" + svc.port : ""}` : (pending === "start" ? "starting…" : "stopped");
+    const starting = svc.state === "starting" || (!svc.running && pending === "start");
+    const state = starting ? "starting…" : svc.running ? `running${svc.port ? " :" + svc.port : ""}` : "stopped";
+    const shares = (svc.conflicts || []).length
+      ? el("span", { class: "app-note" }, `Shares the graphics card with ${svc.conflicts.join(" and ")}: only one runs at a time.`) : "";
     return el("div", { class: "app-row" },
-      el("span", { class: "dot inline " + (svc.running ? "on" : "") }),
-      el("span", { class: "app-name" }, svc.name, el("span", { class: "small muted" }, " " + state)),
+      el("span", { class: "dot inline " + (starting ? "warm" : svc.running ? "on" : "") }),
+      el("span", { class: "app-name" }, svc.name, el("span", { class: "small muted" }, " " + state), shares),
       btn);
   }
 
@@ -181,6 +185,15 @@ class PcCard {
   }
 
   async startApp(btn, svc) {
+    const live = new Set((this.lastServices || []).filter((o) => o.running).map((o) => o.name));
+    const bumped = (svc.conflicts || []).filter((n) => live.has(n));
+    if (bumped.length) {
+      const names = bumped.join(" and ");
+      const ok = await confirmBox(`Switch to ${svc.name}?`,
+        `${names} will be stopped first, because they share the graphics card. Anything ${names} is doing right now gets cut off.`,
+        `Stop ${names}, start ${svc.name}`);
+      if (!ok) return;
+    }
     this.appMsg.replaceChildren();
     this.setPending(svc.id, "start");
     await busy(btn, async () => {
