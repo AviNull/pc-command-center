@@ -1,0 +1,34 @@
+# PC Command Center control page, for ZimaOS: App Store > Custom Install > Import (docker compose).
+# Replace the two PASTE-... tokens with the ones each PC's installer printed. Never commit real tokens.
+name: pc-command-center
+services:
+  pc-command-center:
+    image: ghcr.io/avinull/pc-command-center-web:latest
+    container_name: pc-command-center
+    restart: unless-stopped
+    network_mode: host          # so it can reach the PCs over this box's Tailscale and see Tailscale callers
+    environment:
+      PORT: "8780"
+      ALLOW_FROM: tailscale     # only answer Tailscale devices; "any" also allows your home Wi-Fi
+      PC1_NAME: Redline
+      PC1_URL: http://100.88.43.120:8765
+      PC1_TOKEN: PASTE-REDLINE-TOKEN-HERE
+      PC2_NAME: Vector
+      PC2_URL: http://100.111.183.15:8765
+      PC2_TOKEN: PASTE-VECTOR-TOKEN-HERE
+x-casaos:
+  architectures: [amd64]
+  main: pc-command-center
+  author: AviNull
+  developer: AviNull
+  category: Utilities
+  icon: https://raw.githubusercontent.com/AviNull/pc-command-center/main/web/app/static/icon.svg
+  title:
+    en_us: PC Command Center
+  description:
+    en_us: Phone-friendly control page for Redline and Vector.
+  tagline:
+    en_us: Control my PCs from bed
+  scheme: http
+  port_map: "8780"
+  index: /
