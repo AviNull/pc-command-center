@@ -36,6 +36,17 @@ Body `{"app": "comfyui"}`. SIGTERM, then SIGKILL after the app's `stop_timeout`.
 ## `POST /display`
 Body `{"state": "off" | "on"}` → `{"ok": true, "state": "off", "message": "Screens are going dark."}`
 
+## `GET /display`
+Are the monitors on right now? Asks KWin through `kscreen-doctor --dpms show` (Plasma 6.3+), so it also sees screens that went dark by themselves after the idle timeout.
+```json
+{"state": "off", "screens": [{"name": "DP-1", "mode": "off", "on": false}], "message": "",
+ "timer": {"active": true, "due_at": 1797000600, "seconds_left": 583}}
+```
+`state` is `on`, `off`, `some` (mixed) or `unknown` (then `message` says why). `/status` includes the same object as `screens`.
+
+## `POST /display/timer`
+Body `{"minutes": 10}` (1 to 240) starts a "screens off in N minutes" timer, replacing any running one. Body `{"cancel": true}` stops it. Returns `{"ok", "message"}` plus the `timer` fields. The timer lives in the agent, so it keeps going with the phone closed, but an agent restart drops it.
+
 ## `GET /blockers`
 ```json
 {
@@ -55,6 +66,11 @@ Body `{"state": "off" | "on"}` → `{"ok": true, "state": "off", "message": "Scr
 }
 ```
 Items are sorted culprits first. `harmless: true` items (power-key handlers, shutdown delays) can be collapsed in the UI.
+
+Every item also has `key`, `can_close`, `close_label` ("Close Firefox"), `close_warning`, `close_note` (why there's no Close button: system-owned, part of the desktop, or no matching program) and `can_pause` (a media player from that app is playing).
+
+## `POST /blockers/act`
+Body `{"key": "<item key>", "action": "close" | "pause"}`. The agent re-reads the list and finds the program itself; it never kills a PID sent by the caller. `close` sends SIGTERM to the app's main process, waits 8 s, then SIGKILL. It refuses root-owned processes, desktop parts (plasmashell, kwin, PowerDevil, portals, PipeWire...) and the agent itself. `pause` sends MPRIS `Pause` to that app's playing media players.
 
 ## `POST /power`
 Body `{"action": "reboot" | "shutdown", "confirm": true}`. Without `confirm: true` nothing happens (`ok: false`). Acts after ~3 seconds.
