@@ -103,6 +103,9 @@ else
   say "Keeping your existing settings ($CONF)"
 fi
 
+WF_DIR="$("$APP_DIR/venv/bin/python" -c "import tomllib,sys,os; c=tomllib.load(open(sys.argv[1],'rb')); print(os.path.expanduser((c.get('comfy_workflows') or ['~/ComfyUI Phone Workflows'])[0]))" "$CONF")"
+mkdir -p "$WF_DIR"
+
 say "Installing the background service"
 mkdir -p "$UNIT_DIR"
 cat > "$UNIT_DIR/pc-agent.service" <<EOF
@@ -149,6 +152,8 @@ echo " Address : http://${TS_IP:-<tailscale not up>}:$PORT"
 echo " Token   : $TOKEN"
 echo " Running : $OK"
 [ -n "$WOL_MAC" ] && echo " Wake MAC: $WOL_MAC"
+echo
+echo " Phone image workflows go in: $WF_DIR"
 echo
 echo " Copy the Address and Token lines into the chat with Claude."
 echo " Settings: $CONF"

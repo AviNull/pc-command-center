@@ -4,6 +4,7 @@
   --warn: #fbbf24; --bad: #f87171; --radius: 16px;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; background: var(--bg); color: var(--text);
   font: 17px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
 body { padding: env(safe-area-inset-top) 12px calc(24px + env(safe-area-inset-bottom)); max-width: 640px; margin: 0 auto; }
@@ -86,3 +87,25 @@ dialog h2 { margin: 0 0 6px; }
 #toast.show { transform: translateX(-50%) translateY(0); visibility: visible; }
 #toast.err { background: #5a2027; }
 .ico { display: inline-flex; vertical-align: -0.12em; }
+
+/* Generate card */
+.card.gen .card-head { flex-wrap: wrap; }
+.pc-pick { width: auto; min-height: 44px; }
+.field { display: block; margin: 10px 0; }
+.field > span { display: block; margin-bottom: 4px; }
+textarea, input[type=number] { width: 100%; background: var(--card2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 12px; padding: 12px; font: inherit; }
+input[type=number] { min-height: 52px; }
+textarea { resize: vertical; }
+.row.tight { margin: 8px 0 0; align-items: center; }
+.row.tight > .x, .row.tight > .mini { flex: none; }
+.btn.mini { min-height: 52px; width: 56px; }
+details.inner { margin-top: 4px; }
+.warn-text { color: var(--warn); }
+.dot.inline { display: inline-block; width: 10px; height: 10px; margin-right: 8px; vertical-align: 0; }
+.bar { height: 10px; background: var(--line); border-radius: 999px; overflow: hidden; margin: 8px 0; }
+.bar > span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s; }
+.bar.waiting > span { width: 30%; animation: slide 1.2s ease-in-out infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+.gen-result img { display: block; width: 100%; height: auto; border-radius: 12px; margin: 6px 0; background: var(--line); }
+.linkish { background: none; border: 0; color: var(--accent); font: inherit; padding: 0; text-decoration: underline; cursor: pointer; }

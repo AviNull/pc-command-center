@@ -9,11 +9,12 @@ import subprocess
 import time
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field
 
-from . import __version__, blockers, claude_rc, config, display, power, status
+from . import __version__, blockers, claude_rc, comfy, config, display, power, status
 
 log = logging.getLogger("pcagent")
 
@@ -31,10 +32,26 @@ class RcStartReq(BaseModel):
 class RcStopReq(BaseModel):
     session: str
 
+class ComfyGenerateReq(BaseModel):
+    workflow: str
+    prompt: str | None = Field(default=None, max_length=20000)
+    negative: str | None = Field(default=None, max_length=20000)
+    width: int | None = Field(default=None, ge=64, le=4096)
+    height: int | None = Field(default=None, ge=64, le=4096)
+    seed: int | None = Field(default=None, ge=0, le=comfy.MAX_SEED)
+
+class ComfyCancelReq(BaseModel):
+    prompt_id: str
 
 
-def create_app(cfg: config.Config) -> FastAPI:
+
+def create_app(cfg: config.Config, comfy_client: comfy.Comfy | None = None) -> FastAPI:
     app = FastAPI(title="PC Command Center agent", version=__version__)
+    cui = comfy_client or comfy.Comfy(cfg.comfy_url, cfg.comfy_workflows)
+
+    @app.exception_handler(comfy.ComfyError)
+    async def comfy_error(_request, exc: comfy.ComfyError):
+        return JSONResponse({"ok": False, "detail": str(exc), "message": str(exc)}, status_code=400)
 
     def auth(authorization: str = Header(default="")) -> None:
         scheme, _, token = authorization.partition(" ")
@@ -79,6 +96,28 @@ def create_app(cfg: config.Config) -> FastAPI:
     @app.post("/api/v1/rc/stop", dependencies=[Depends(auth)])
     async def rc_stop(req: RcStopReq):
         return await run_in_threadpool(claude_rc.stop_session, req.session)
+
+    @app.get("/api/v1/comfy/workflows", dependencies=[Depends(auth)])
+    async def comfy_workflows():
+        return await run_in_threadpool(cui.info)
+
+    @app.post("/api/v1/comfy/generate", dependencies=[Depends(auth)])
+    async def comfy_generate(req: ComfyGenerateReq):
+        return await run_in_threadpool(cui.generate, req.workflow, req.prompt, req.negative,
+                                       req.width, req.height, req.seed)
+
+    @app.get("/api/v1/comfy/jobs/{prompt_id}", dependencies=[Depends(auth)])
+    async def comfy_job(prompt_id: str):
+        return await run_in_threadpool(cui.job, prompt_id)
+
+    @app.post("/api/v1/comfy/cancel", dependencies=[Depends(auth)])
+    async def comfy_cancel(req: ComfyCancelReq):
+        return await run_in_threadpool(cui.cancel, req.prompt_id)
+
+    @app.get("/api/v1/comfy/image", dependencies=[Depends(auth)])
+    async def comfy_image(filename: str, subfolder: str = "", type: str = Query("output")):
+        data, ctype = await run_in_threadpool(cui.image, filename, subfolder, type)
+        return Response(data, media_type=ctype)
 
     return app
 

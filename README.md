@@ -14,6 +14,7 @@ A phone-friendly control panel for my PCs (Redline and Vector), reachable only o
 | Status | Uptime, CPU/GPU/NVMe temps, load, memory, disk, and whether ComfyUI and Lumiverse are running. |
 | Restart / shut down | Only when the request says `confirm: true`. |
 | Claude Remote Control | Starts `claude remote-control` in a project folder you pick and returns the link. |
+| Generate images | Runs your ComfyUI workflows with a prompt from your phone and sends back the picture. Setup: [docs/COMFYUI.md](docs/COMFYUI.md). |
 
 ## Install (on each PC)
 

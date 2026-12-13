@@ -273,9 +273,255 @@ class PcCard {
   }
 }
 
+// ---------- Generate (ComfyUI) ----------
+
+const SIZES = [
+  ["workflow", "Workflow's size"],
+  ["1024x1024", "Square 1024×1024"],
+  ["832x1216", "Portrait 832×1216"],
+  ["1216x832", "Landscape 1216×832"],
+  ["768x1344", "Tall 768×1344"],
+  ["1344x768", "Wide 1344×768"],
+  ["512x512", "Small square 512×512"],
+  ["512x768", "Small portrait 512×768"],
+  ["custom", "Custom…"],
+];
+const GEN_KEY = "pcc-generate";
+
+function loadSaved() {
+  try { return JSON.parse(localStorage.getItem(GEN_KEY)) || {}; } catch { return {}; }
+}
+function savePart(part) {
+  localStorage.setItem(GEN_KEY, JSON.stringify({ ...loadSaved(), ...part }));
+}
+
+class GenerateCard {
+  constructor(pcs) {
+    this.pcs = pcs;
+    const saved = loadSaved();
+    const preferred = pcs.find((p) => p.id === saved.pc) || pcs.find((p) => /redline/i.test(p.name)) || pcs[0];
+    this.pcId = preferred.id;
+    this.workflows = [];
+    this.pollTimer = null;
+    this.build(saved);
+  }
+
+  get base() { return `/api/pcs/${encodeURIComponent(this.pcId)}/comfy`; }
+  get pcName() { return (this.pcs.find((p) => p.id === this.pcId) || {}).name || "PC"; }
+
+  build(saved) {
+    this.pcSelect = el("select", { "aria-label": "Which PC", class: "pc-pick",
+      onchange: () => { this.pcId = this.pcSelect.value; savePart({ pc: this.pcId }); this.load(); } },
+      this.pcs.map((p) => el("option", { value: p.id, selected: p.id === this.pcId }, p.name)));
+    if (this.pcs.length < 2) this.pcSelect.hidden = true;
+
+    this.status = el("div", { class: "sub" }, "Checking ComfyUI…");
+    this.wfSelect = el("select", { "aria-label": "Workflow", onchange: () => this.pickWorkflow(true) });
+    this.wfNote = el("p", { class: "small warn-text", hidden: true });
+    this.prompt = el("textarea", { rows: 4, placeholder: "Describe the image…", "aria-label": "Prompt" });
+    this.prompt.value = saved.prompt || "";
+    this.negative = el("textarea", { rows: 2, placeholder: "Things to avoid (optional)", "aria-label": "Negative prompt" });
+    this.negative.value = saved.negative || "";
+    this.negWrap = el("label", { class: "field" }, el("span", { class: "small muted" }, "Negative prompt"), this.negative);
+
+    this.size = el("select", { "aria-label": "Size", onchange: () => this.sizeChanged() },
+      SIZES.map(([v, label]) => el("option", { value: v, selected: v === (saved.size || "workflow") }, label)));
+    this.w = el("input", { type: "number", inputmode: "numeric", min: 64, max: 4096, step: 8, value: saved.w || 1024, "aria-label": "Width" });
+    this.h = el("input", { type: "number", inputmode: "numeric", min: 64, max: 4096, step: 8, value: saved.h || 1024, "aria-label": "Height" });
+    this.custom = el("div", { class: "row tight" }, this.w, el("span", { class: "x" }, "×"), this.h);
+    this.sizeWrap = el("label", { class: "field" }, el("span", { class: "small muted" }, "Size"), this.size, this.custom);
+
+    this.seed = el("input", { type: "number", inputmode: "numeric", min: 0, placeholder: "Random every time", "aria-label": "Seed" });
+    this.seed.value = saved.seed ?? "";
+    const dice = el("button", { type: "button", class: "btn mini", "aria-label": "Random seed",
+      onclick: () => { this.seed.value = ""; toast("Seed: random every time."); } }, "🎲");
+    this.seedWrap = el("label", { class: "field" }, el("span", { class: "small muted" }, "Seed (blank = random)"),
+      el("div", { class: "row tight" }, this.seed, dice));
+
+    const more = el("details", { class: "inner", open: !!saved.moreOpen,
+      ontoggle: (e) => savePart({ moreOpen: e.currentTarget.open }) },
+      el("summary", {}, "More options"), this.negWrap, this.sizeWrap, this.seedWrap);
+
+    this.goBtn = el("button", { class: "btn primary wide", onclick: (e) => this.generate(e.currentTarget) }, "✨ Generate");
+    this.progress = el("div");
+    this.result = el("div");
+    this.form = el("div", {},
+      el("label", { class: "field" }, el("span", { class: "small muted" }, "Workflow"), this.wfSelect), this.wfNote,
+      el("label", { class: "field" }, el("span", { class: "small muted" }, "Prompt"), this.prompt),
+      more, el("div", { class: "row" }, this.goBtn));
+    this.help = el("div");
+
+    this.root = el("section", { class: "card gen" },
+      el("div", { class: "card-head" }, el("h2", {}, "🎨 Generate"), this.pcSelect),
+      this.status, this.help, this.form, this.progress, this.result);
+    this.sizeChanged();
+  }
+
+  sizeChanged() {
+    this.custom.hidden = this.size.value !== "custom";
+    savePart({ size: this.size.value });
+  }
+
+  async load() {
+    this.status.textContent = `Checking ComfyUI on ${this.pcName}…`;
+    const r = await api(this.base);
+    this.help.replaceChildren();
+    if (r.ok === false) {
+      this.status.textContent = r.message;
+      this.form.hidden = true;
+      return;
+    }
+    this.status.replaceChildren(el("span", { class: "dot inline " + (r.online ? "on" : "off") }),
+      r.online ? `ComfyUI is running on ${this.pcName}` : `ComfyUI isn't running on ${this.pcName}. Start it, then tap ↻.`);
+    this.workflows = r.workflows || [];
+    const usable = this.workflows.filter((w) => w.ok);
+    if (!usable.length) {
+      this.form.hidden = true;
+      this.help.replaceChildren(el("div", { class: "panel" },
+        el("p", { class: "verdict bad" }, "No workflows yet"),
+        el("p", { class: "small" }, "In ComfyUI on this PC: open a workflow you like, then ",
+          el("b", {}, "menu › File › Export (API)"), ". Move the saved .json file into this folder:"),
+        el("pre", { class: "tail" }, (r.folders || [])[0] || "~/ComfyUI Phone Workflows"),
+        el("p", { class: "small muted" }, "Then tap ↻ at the top."),
+        ...this.workflows.filter((w) => !w.ok).map((w) => el("p", { class: "small warn-text" }, `${w.file}: ${w.problem}`))));
+      return;
+    }
+    this.form.hidden = false;
+    const saved = loadSaved();
+    const keep = this.wfSelect.value || saved.workflow;
+    this.wfSelect.replaceChildren(...usable.map((w) => el("option", { value: w.name, selected: w.name === keep }, w.name)));
+    this.pickWorkflow(false);
+    this.resume();
+  }
+
+  pickWorkflow(changed) {
+    const w = this.workflows.find((x) => x.name === this.wfSelect.value);
+    if (!w) return;
+    savePart({ workflow: w.name });
+    this.wfNote.hidden = !w.problem;
+    this.wfNote.textContent = w.problem || "";
+    this.negWrap.hidden = !w.has_negative;
+    this.sizeWrap.hidden = !w.has_size;
+    this.seedWrap.hidden = !w.has_seed;
+    const wfOpt = this.size.querySelector('option[value="workflow"]');
+    wfOpt.textContent = w.width ? `Workflow's size (${w.width}×${w.height})` : "Workflow's size";
+    // First time with an empty box: start from the workflow's own prompt.
+    if ((changed || !this.prompt.value) && w.prompt && !this.prompt.value) this.prompt.value = w.prompt;
+    if ((changed || !this.negative.value) && w.negative && !this.negative.value) this.negative.value = w.negative;
+  }
+
+  values() {
+    const w = this.workflows.find((x) => x.name === this.wfSelect.value) || {};
+    const body = { workflow: this.wfSelect.value, prompt: this.prompt.value };
+    if (w.has_negative) body.negative = this.negative.value;
+    if (w.has_size && this.size.value !== "workflow") {
+      const [wd, ht] = this.size.value === "custom" ? [+this.w.value, +this.h.value] : this.size.value.split("x").map(Number);
+      body.width = wd; body.height = ht;
+    }
+    if (w.has_seed && this.seed.value !== "") body.seed = Math.max(0, Math.floor(+this.seed.value));
+    return body;
+  }
+
+  async generate(btn) {
+    const body = this.values();
+    if (!body.workflow) return;
+    if (body.width && (!(body.width >= 64 && body.width <= 4096) || !(body.height >= 64 && body.height <= 4096)))
+      return toast("Size must be between 64 and 4096.", true);
+    savePart({ prompt: this.prompt.value, negative: this.negative.value, seed: this.seed.value, w: this.w.value, h: this.h.value });
+    const r = await busy(btn, () => api(`${this.base}/generate`, body));
+    if (!r) return;
+    if (r.ok === false) return report(r);
+    savePart({ job: { pc: this.pcId, id: r.prompt_id, seed: r.seed, started: Date.now() } });
+    this.result.replaceChildren();
+    this.track(r.prompt_id, r.seed);
+  }
+
+  resume() {
+    const job = loadSaved().job;
+    if (job && job.pc === this.pcId && !this.pollTimer && Date.now() - job.started < 6 * 3600e3) this.track(job.id, job.seed);
+  }
+
+  track(id, seed) {
+    clearTimeout(this.pollTimer);
+    const base = this.base;
+    this.goBtn.disabled = true;
+    const bar = el("div", { class: "bar" }, el("span"));
+    const label = el("p", { class: "small" }, "Sent to ComfyUI…");
+    const cancel = el("button", { class: "btn", onclick: (e) => this.cancel(e.currentTarget, base, id) }, "Cancel");
+    this.progress.replaceChildren(el("div", { class: "panel" }, label, bar, el("div", { class: "row" }, cancel)));
+    const t0 = Date.now();
+    const tick = async () => {
+      const r = await api(`${base}/jobs/${encodeURIComponent(id)}`);
+      const secs = Math.round((Date.now() - t0) / 1000);
+      if (r.ok === false) {
+        label.textContent = `${r.message} Still trying…`;
+      } else if (r.state === "queued") {
+        label.textContent = r.ahead ? `Waiting in line (${r.ahead} ahead)…` : "Starting…";
+        bar.classList.add("waiting");
+      } else if (r.state === "running") {
+        bar.classList.toggle("waiting", !r.max);
+        if (r.max) {
+          bar.firstChild.style.width = `${Math.round((100 * r.value) / r.max)}%`;
+          label.textContent = `Generating… step ${r.value} of ${r.max}`;
+        } else {
+          label.textContent = r.node ? `Working: ${r.node}… (${secs}s)` : `Working… (${secs}s)`;
+        }
+      } else {
+        return this.finish(r, seed, base);
+      }
+      this.pollTimer = setTimeout(tick, document.hidden ? 4000 : 1000);
+    };
+    tick();
+  }
+
+  finish(r, seed, base) {
+    this.pollTimer = null;
+    this.goBtn.disabled = false;
+    this.progress.replaceChildren();
+    savePart({ job: null });
+    if (r.state !== "done") {
+      this.result.replaceChildren(el("div", { class: "panel" }, el("p", { class: "verdict bad" }, r.message || "Something went wrong.")));
+      return;
+    }
+    const usedSeed = r.seed ?? seed;
+    const imgs = (r.images || []).map((im) => {
+      const q = new URLSearchParams({ filename: im.filename, subfolder: im.subfolder || "", type: im.type || "output" });
+      const src = `${base}/image?${q}`;
+      const save = el("a", { class: "btn link", href: `${src}&download=1`, download: im.filename }, "💾 Save image");
+      const share = navigator.canShare ? el("button", { class: "btn", onclick: (e) => this.share(e.currentTarget, src, im.filename) }, "Share") : "";
+      return el("div", { class: "gen-result" },
+        el("a", { href: src, target: "_blank", rel: "noopener" }, el("img", { src, alt: "Generated image", loading: "lazy" })),
+        el("div", { class: "row" }, save, share));
+    });
+    this.result.replaceChildren(el("div", { class: "panel" },
+      el("p", { class: "verdict good" }, "Done!"), ...imgs,
+      usedSeed != null ? el("p", { class: "small muted" }, `Seed ${usedSeed} `,
+        el("button", { class: "linkish", onclick: () => { this.seed.value = usedSeed; toast("Seed kept. Change the prompt and generate again."); } }, "Keep this seed")) : ""));
+    toast("Image ready.");
+  }
+
+  async share(btn, src, name) {
+    await busy(btn, async () => {
+      try {
+        const blob = await (await fetch(src)).blob();
+        const file = new File([blob], name, { type: blob.type });
+        if (navigator.canShare({ files: [file] })) await navigator.share({ files: [file] });
+        else toast("This phone can't share files from here. Use Save instead.", true);
+      } catch (e) {
+        if (e && e.name !== "AbortError") toast("Couldn't share.", true);
+      }
+    });
+  }
+
+  async cancel(btn, base, id) {
+    await busy(btn, async () => report(await api(`${base}/cancel`, { prompt_id: id }), "Cancelled."));
+  }
+}
+
 // ---------- page ----------
 
 let cards = [];
+let gen = null;
 
 async function refreshAll() {
   await Promise.all(cards.map((c) => c.refresh()));
@@ -289,10 +535,15 @@ async function init() {
   cards = (r.pcs || []).map((pc) => new PcCard(pc));
   $("#pcs").replaceChildren(...cards.map((c) => c.root));
   if (!cards.length && r.ok !== false) $("#pcs").append(el("p", { class: "muted center" }, "No PCs set up yet."));
+  if (r.pcs && r.pcs.length) {
+    gen = new GenerateCard(r.pcs);
+    $("#pcs").append(gen.root);
+    gen.load();
+  }
   refreshAll();
 }
 
-$("#refresh").addEventListener("click", (e) => busy(e.currentTarget, refreshAll));
+$("#refresh").addEventListener("click", (e) => busy(e.currentTarget, () => Promise.all([refreshAll(), gen && gen.load()])));
 setInterval(() => { if (!document.hidden) refreshAll(); }, REFRESH_MS);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshAll(); });
 init();
