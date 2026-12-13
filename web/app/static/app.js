@@ -109,9 +109,13 @@ class PcCard {
         el("button", { class: "btn", onclick: (e) => this.power(e.currentTarget, "reboot") }, "Restart"),
         el("button", { class: "btn danger", onclick: (e) => this.power(e.currentTarget, "shutdown") }, "Shut down")));
 
+    // Wake button: only for wired PCs with a MAC set, only shown while the PC is off.
+    this.wakeRow = this.pc.can_wake ? el("div", { class: "wake-row" },
+      el("button", { class: "btn wake wide", onclick: (e) => this.wake(e.currentTarget) }, "⏰ Wake up " + name)) : null;
+
     this.root = el("section", { class: "card offline" },
       el("div", { class: "card-head" }, this.dot, el("h2", {}, name)),
-      this.sub, this.chips, this.services,
+      this.sub, this.wakeRow, this.chips, this.services,
       el("div", { class: "row needs-online" }, offBtn, onBtn),
       el("div", { class: "needs-online" }, whyBtn, this.blockersBody),
       rc, power);
@@ -146,6 +150,33 @@ class PcCard {
       const label = svc.running ? `${svc.name} running${port}` : `${svc.name} stopped`;
       this.services.append(el("span", { class: "chip " + (svc.running ? "run" : "stop") }, label));
     }
+  }
+
+  async wake(btn) {
+    await busy(btn, async () => {
+      const r = await api(`${this.base}/wake`, {});
+      if (!report(r, "Wake signal sent.")) return;
+      this.sub.textContent = "Waking up… (this can take a minute)";
+      this.watchForWake();
+    });
+  }
+
+  // Check every 5 s for up to 2 minutes so the card flips to online without waiting for the 20 s refresh.
+  watchForWake() {
+    clearInterval(this.wakeTimer);
+    const until = Date.now() + 120000;
+    this.wakeTimer = setInterval(async () => {
+      await this.refresh();
+      if (!this.root.classList.contains("offline")) {
+        clearInterval(this.wakeTimer);
+        toast(`${this.pc.name} is awake.`);
+      } else if (Date.now() > until) {
+        clearInterval(this.wakeTimer);
+        toast(`${this.pc.name} hasn't answered after 2 minutes. It may still be starting, or wake-on-LAN isn't on.`, true);
+      } else {
+        this.sub.textContent = "Waking up… (this can take a minute)";
+      }
+    }, 5000);
   }
 
   async display(btn, state) {
@@ -233,7 +264,9 @@ class PcCard {
     const name = this.pc.name;
     const words = action === "reboot"
       ? [`Restart ${name}?`, `${name} will restart in a few seconds. Unsaved work will be lost.`, "Restart"]
-      : [`Shut down ${name}?`, `${name} will turn off. You'll need to press its power button to turn it back on.`, "Shut down"];
+      : [`Shut down ${name}?`, this.pc.can_wake
+          ? `${name} will turn off. You can turn it back on with the Wake button here.`
+          : `${name} will turn off. You'll need to press its power button to turn it back on.`, "Shut down"];
     if (!(await confirmBox(...words))) return;
     await busy(btn, async () => report(await api(`${this.base}/power`, { action, confirm: true }), "Done."));
     setTimeout(() => this.refresh(), 8000);

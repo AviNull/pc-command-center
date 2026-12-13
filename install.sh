@@ -53,6 +53,24 @@ polkit.addRule(function(action, subject) {
 EOF
 sudo chmod 644 "$POLKIT_RULE"
 
+say "Turning on wake-on-LAN for wired connections"
+WOL_MAC=""
+if command -v nmcli >/dev/null; then
+  for dev in $(nmcli -t -f DEVICE,TYPE device 2>/dev/null | awk -F: '$2=="ethernet"{print $1}'); do
+    uuid="$(nmcli -t -f UUID,DEVICE connection show --active 2>/dev/null | awk -F: -v d="$dev" '$2==d{print $1; exit}')"
+    [ -n "$uuid" ] || continue
+    # Saved in the connection, so it survives reboots.
+    if sudo nmcli connection modify "$uuid" 802-3-ethernet.wake-on-lan magic; then
+      sudo nmcli device reapply "$dev" >/dev/null 2>&1 || true
+      command -v ethtool >/dev/null && sudo ethtool -s "$dev" wol g >/dev/null 2>&1 || true
+      WOL_MAC="$(cat "/sys/class/net/$dev/address" 2>/dev/null || true)"
+      echo "Wake-on-LAN is on for $dev ($WOL_MAC)."
+      break
+    fi
+  done
+fi
+[ -n "$WOL_MAC" ] || echo "No wired (ethernet) connection found, so no wake-on-LAN here. That's normal on Wi-Fi."
+
 say "Downloading the agent"
 if [ -d "$APP_DIR/.git" ]; then
   git -C "$APP_DIR" fetch --quiet origin main
@@ -133,6 +151,7 @@ echo "======================================================"
 echo " Address : http://${TS_IP:-<tailscale not up>}:$PORT"
 echo " Token   : $TOKEN"
 echo " Running : $OK"
+[ -n "$WOL_MAC" ] && echo " Wake MAC: $WOL_MAC"
 echo
 echo " Phone image workflows go in: $WF_DIR"
 echo

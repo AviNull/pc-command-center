@@ -66,6 +66,18 @@ class FakeAgents:
         return httpx.Response(404, json={"detail": "Not Found"})
 
 
+class FakeWol:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, mac, bcast):
+        self.calls.append((mac, bcast))
+        return ["255.255.255.255"]
+
+
+WOL_ENV = dict(ENV, PC1_MAC="AA-BB-CC-DD-EE-FF", PC1_WOL_BROADCAST="192.168.0.255")
+
+
 @pytest.fixture
 def setup():
     fake = FakeAgents()
@@ -86,7 +98,8 @@ def test_config_parsing():
 def test_pc_list_has_no_tokens(setup):
     c, _ = setup
     r = c.get("/api/pcs")
-    assert r.json()["pcs"] == [{"id": "redline", "name": "Redline"}, {"id": "vector", "name": "Vector"}]
+    assert r.json()["pcs"] == [{"id": "redline", "name": "Redline", "can_wake": False},
+                               {"id": "vector", "name": "Vector", "can_wake": False}]
     assert "tok-" not in r.text
 
 
@@ -204,3 +217,58 @@ def test_comfy_image_passthrough(setup):
     assert "attachment" in r.headers["content-disposition"]
     assert fake.calls[-1].headers["authorization"] == "Bearer tok-red"
     assert c.get("/api/pcs/redline/comfy/image", params={"filename": "a.svg"}).status_code == 502
+
+
+# ---- wake-on-LAN ----
+
+def test_magic_packet():
+    from app import wol
+    p = wol.magic_packet("aa:bb:cc:dd:ee:ff")
+    assert len(p) == 102 and p[:6] == b"\xff" * 6 and p[6:12] == bytes.fromhex("aabbccddeeff")
+    assert p[6:] == bytes.fromhex("aabbccddeeff") * 16
+
+
+@pytest.mark.parametrize("raw,want", [
+    ("AA-BB-CC-DD-EE-FF", "aa:bb:cc:dd:ee:ff"), ("aabbccddeeff", "aa:bb:cc:dd:ee:ff"),
+    (" aa:bb:cc:dd:ee:ff ", "aa:bb:cc:dd:ee:ff"), ("aa:bb:cc", None), ("zz:bb:cc:dd:ee:ff", None),
+])
+def test_parse_mac(raw, want):
+    assert config.parse_mac(raw) == want
+
+
+def test_wake_config():
+    s = config.load(WOL_ENV)
+    assert s.pcs[0].mac == "aa:bb:cc:dd:ee:ff" and s.pcs[0].wol_broadcast == "192.168.0.255"
+    assert s.pcs[1].mac is None and not s.problems
+    bad = config.load(dict(ENV, PC1_MAC="nope", PC1_WOL_BROADCAST="lan"))
+    assert bad.pcs[0].mac is None and bad.pcs[0].wol_broadcast is None and len(bad.problems) == 2
+
+
+def test_wake_sends_packet_without_agent():
+    fake, wol = FakeAgents(), FakeWol()
+    app = create_app(config.load(WOL_ENV), transport=httpx.MockTransport(fake), wol_send=wol)
+    with TestClient(app) as c:
+        pcs = c.get("/api/pcs").json()["pcs"]
+        assert [p["can_wake"] for p in pcs] == [True, False]
+        r = c.post("/api/pcs/redline/wake", json={})
+        assert r.status_code == 200 and r.json()["ok"]
+        assert wol.calls == [("aa:bb:cc:dd:ee:ff", "192.168.0.255")]
+        assert not fake.calls  # never touches the (sleeping) agent
+        r = c.post("/api/pcs/vector/wake", json={})
+        assert r.status_code == 400 and "isn't set up" in r.json()["message"]
+        assert len(wol.calls) == 1
+
+
+def test_wake_send_error_is_plain():
+    def broken(mac, bcast):
+        raise OSError("Network is unreachable")
+    app = create_app(config.load(WOL_ENV), transport=httpx.MockTransport(FakeAgents()), wol_send=broken)
+    with TestClient(app) as c:
+        r = c.post("/api/pcs/redline/wake", json={})
+        assert r.status_code == 500 and "unreachable" in r.json()["message"]
+
+
+def test_wake_real_socket_loopback():
+    """The real sender works end to end (sent to the loopback broadcast-ish address)."""
+    from app import wol
+    assert "127.255.255.255" in wol.send("aa:bb:cc:dd:ee:ff", "127.255.255.255")
