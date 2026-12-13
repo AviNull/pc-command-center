@@ -13,6 +13,8 @@ services:
       PC1_NAME: Redline
       PC1_URL: http://100.88.43.120:8765
       PC1_TOKEN: PASTE-REDLINE-TOKEN-HERE
+      PC1_MAC: ""                      # Redline's wired MAC (installer prints it) to get a Wake button
+      PC1_WOL_BROADCAST: 192.168.0.255 # home network's broadcast address, for the wake message
       PC2_NAME: Vector
       PC2_URL: http://100.111.183.15:8765
       PC2_TOKEN: PASTE-VECTOR-TOKEN-HERE

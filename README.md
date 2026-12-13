@@ -23,7 +23,7 @@ Open a terminal (Konsole) on the PC and paste:
 curl -fsSL https://raw.githubusercontent.com/AviNull/pc-command-center/main/install.sh | bash
 ```
 
-It asks for your password once. At the end it prints an **Address** and a **Token**. Keep those; the control page needs them.
+It asks for your password once. On a wired PC it also turns on wake-on-LAN. At the end it prints an **Address** and a **Token** (and a **Wake MAC** on wired PCs). Keep those; the control page needs them.
 
 Run the same line again any time to update. Your settings are kept.
 
@@ -60,7 +60,7 @@ curl -fsSL https://raw.githubusercontent.com/AviNull/pc-command-center/main/unin
 
 ## Control page
 
-A card per PC with screens off/on, "why won't my screen turn off?", temps/uptime/apps, Claude Remote Control, and restart/shut down (with a confirm step). The page's server holds the agent tokens, so they never reach your phone. It only answers Tailscale devices.
+A card per PC with a Wake button for wired PCs ([docs/WAKE.md](docs/WAKE.md)), screens off/on, "why won't my screen turn off?", temps/uptime/apps, Claude Remote Control, and restart/shut down (with a confirm step). The page's server holds the agent tokens, so they never reach your phone. It only answers Tailscale devices.
 
 Install on ZimaOS: [docs/ZIMAOS.md](docs/ZIMAOS.md).
 

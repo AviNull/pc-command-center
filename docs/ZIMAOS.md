@@ -62,12 +62,20 @@ On the ZimaOS dashboard, click the **⋯** on the PC Command Center tile, then *
 | Setting | What it does |
 |---|---|
 | `PC1_NAME`, `PC1_URL`, `PC1_TOKEN` | First PC. Add `PC3_...` for a third PC (up to `PC9`). |
+| `PC1_MAC` | Optional. That PC's wired MAC address. Adds a **Wake** button when it's off. See [WAKE.md](WAKE.md). |
+| `PC1_WOL_BROADCAST` | Optional. Your home network's broadcast address (like `192.168.0.255`) for the wake message. |
 | `PORT` | Port the page uses (default `8780`). |
 | `ALLOW_FROM` | `tailscale` (default) only answers Tailscale devices. `any` also allows your home network. |
 
 ## Update
 
-Tile **⋯ > Settings**, then click **Update** (or **Check then update**). ZimaOS pulls the newest version.
+ZimaOS doesn't notice new versions of this app by itself, and its **Update** button doesn't restart it. Log in to the home lab (`ssh <user>@<home lab 100.x address>`) and run:
+
+```bash
+sudo docker pull ghcr.io/avinull/pc-command-center-web:latest && sudo docker compose --project-directory /var/lib/casaos/apps/custom__ienzaqwc up -d --force-recreate
+```
+
+(`custom__ienzaqwc` is the folder ZimaOS made for this app. On a fresh install the name is different: `sudo ls /var/lib/casaos/apps/`.) Your phone shortcut keeps working; just reload the page.
 
 ## Troubleshooting
 
