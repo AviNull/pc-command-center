@@ -25,8 +25,17 @@ def test_parse_dpms_real_output():
     assert display.summarize_screens([]) == "unknown"
 
 
+def test_screen_state_no_desktop(monkeypatch):
+    display.forget_screen_state()
+    monkeypatch.setattr(display, "session_env", lambda: {"XDG_RUNTIME_DIR": "/nonexistent"})
+    s = display.get_screen_state()
+    assert s["state"] == "unknown" and "logged in" in s["message"]
+    display.forget_screen_state()
+
+
 def test_screen_state_unknown_without_kde(monkeypatch):
     display.forget_screen_state()
+    monkeypatch.setattr(display, "session_env", lambda: {"WAYLAND_DISPLAY": "wayland-0"})
     monkeypatch.setattr(display, "run", lambda *a, **k: display.run.__class__ and
                         __import__("pcagent.util", fromlist=["CmdResult"]).CmdResult(False, 124, "", "timed out"))
     s = display.get_screen_state()
