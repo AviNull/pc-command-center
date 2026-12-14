@@ -131,3 +131,16 @@ details.inner { margin-top: 4px; }
 .btn.mini-wide { min-height: 44px; flex: none; padding: 8px 16px; }
 .item .row.tight { gap: 8px; }
 .item .note { margin: 6px 0 0; }
+
+/* GPU and disk watch */
+.meter { margin: 8px 0; }
+.meter-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.meter-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meter-head .small { flex: none; }
+.meter .bar { margin: 6px 0 4px; }
+.meter .bar > span { transition: none; }
+.bar.full > span, .bar.warn > span { background: var(--warn); }
+.bar.critical > span { background: var(--bad); }
+.drive-warn { border-radius: 12px; padding: 10px 12px; margin: 8px 0; font-weight: 600;
+  background: #3a2f12; border: 1px solid #6b5520; color: #ffe7a8; }
+.drive-warn.critical { background: #3a1e22; border-color: #6b2b33; color: #ffd5d5; }

@@ -22,6 +22,16 @@ The control page should call agents from its **server side** (so tokens never re
 ```
 Temps are `null` when a sensor isn't found.
 
+`/status` also has the GPU and disk watch:
+```json
+"gpus": [{"vendor": "amd", "name": "Radeon RX 9070 XT", "vram_used_gb": 12.1, "vram_total_gb": 15.9, "vram_percent": 76.1,
+          "temp_c": 64.0, "hotspot_c": 78.0, "mem_temp_c": 70.0, "busy_percent": 98, "power_w": 212.0}],
+"drives": [{"label": "Games", "mount": "/mnt/Games", "device": "/dev/sda1", "fstype": "ext4",
+            "total_gb": 1863.0, "used_gb": 1723.0, "free_gb": 140.0, "percent": 92.5, "level": "warn"}]
+```
+GPUs come from `nvidia-smi` (NVIDIA) or `/sys/class/drm` (AMD), biggest VRAM first; built-in graphics are dropped when there's a real card. Sizes are GiB. Any field can be `null`.
+Drives are real filesystems only (no tmpfs, snaps, `/boot`); btrfs subvolumes on one partition show once. `level` is `critical` at 95%+ full or under 10 GB left, `warn` at 90%+ or under 20 GB left, else `ok` (the "GB left" rules skip drives under 100 GB).
+
 `state` is `running`, `starting` (its service is up but the port isn't answering yet, e.g. loading a model) or `stopped`. `conflicts` lists apps that get stopped first when this one starts (shared GPU). `start_source` is `config`, `service`, `learned`, `found`, or `null` (doesn't know how to start it yet). See [APPS.md](APPS.md).
 
 ## `GET /apps`
