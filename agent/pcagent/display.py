@@ -7,7 +7,7 @@ import re
 import threading
 import time
 
-from .util import run
+from .util import run, session_env
 
 MAX_TIMER_MIN = 240
 
@@ -64,7 +64,15 @@ def get_screen_state(max_age: float = 3.0) -> dict:
         if _cache["value"] is not None and time.monotonic() - _cache["at"] < max_age:
             return _cache["value"]
     # Old kscreen-doctor versions hang on `show`, so keep the timeout short.
-    r = run(["kscreen-doctor", "--dpms", "show"], timeout=6)
+    env = session_env()
+    if not env.get("WAYLAND_DISPLAY"):
+        value = {"state": "unknown", "screens": [], "message":
+                 "Nobody is logged in to the desktop. It may be sitting at the login screen."}
+        with _cache_lock:
+            _cache.update(at=time.monotonic(), value=value)
+        return value
+    env["QT_QPA_PLATFORM"] = "wayland"  # never fall back to X11 (crashes without a display)
+    r = run(["kscreen-doctor", "--dpms", "show"], timeout=6, env=env)
     screens = parse_dpms(r.stdout + "\n" + r.stderr)
     state = summarize_screens(screens)
     if screens:

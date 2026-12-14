@@ -35,6 +35,8 @@ def session_env() -> dict[str, str]:
         )
         if sockets:
             env["WAYLAND_DISPLAY"] = os.path.basename(sockets[0])
+        else:  # no desktop session running (e.g. sitting at the login screen)
+            env.pop("WAYLAND_DISPLAY", None)
     env.setdefault("QT_QPA_PLATFORM", "wayland")
     return env
 
