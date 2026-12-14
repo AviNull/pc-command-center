@@ -117,3 +117,17 @@ details.inner { margin-top: 4px; }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
 .gen-result img { display: block; width: 100%; height: auto; border-radius: 12px; margin: 6px 0; background: var(--line); }
 .linkish { background: none; border: 0; color: var(--accent); font: inherit; padding: 0; text-decoration: underline; cursor: pointer; }
+
+/* Screens on/off line + timer */
+.screen-state { margin: 6px 0 2px; padding: 8px 12px; border-radius: 12px; background: var(--card2); }
+.screen-state.lit b { color: #ffd76a; }
+.screen-state.dark b { color: #9fb4ff; }
+.screen-state.unknown b { color: var(--muted); }
+.presets { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 4px 0 8px; }
+.presets .btn { min-height: 48px; padding: 6px 2px; white-space: nowrap; font-size: .9rem; }
+.timer-run { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 0 0;
+  padding: 8px 12px; border-radius: 12px; background: #23324d; }
+.timer-run b { font-variant-numeric: tabular-nums; }
+.btn.mini-wide { min-height: 44px; flex: none; padding: 8px 16px; }
+.item .row.tight { gap: 8px; }
+.item .note { margin: 6px 0 0; }

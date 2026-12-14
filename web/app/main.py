@@ -31,6 +31,14 @@ SLOW = httpx.Timeout(45.0, connect=4.0)  # rc/start waits up to ~25 s for Claude
 class DisplayReq(BaseModel):
     state: Literal["on", "off"]
 
+class TimerReq(BaseModel):
+    minutes: float | None = Field(default=None, gt=0, le=240)
+    cancel: bool = False
+
+class BlockerActReq(BaseModel):
+    key: str = Field(max_length=1000)
+    action: Literal["close", "pause"]
+
 class PowerReq(BaseModel):
     action: Literal["reboot", "shutdown"]
     confirm: bool = False
@@ -162,9 +170,25 @@ def create_app(settings: config.Settings, transport: httpx.AsyncBaseTransport | 
     async def display(pc_id: str, req: DisplayReq):
         return reply(await call(get_pc(pc_id), "POST", "/display", req.model_dump()))
 
+    def outdated(pc: config.PC, what: str) -> JSONResponse:
+        return JSONResponse({"ok": False, "message": f"{pc.name}'s agent is out of date. Re-run the install line on "
+                             f"{pc.name} to get {what}."}, status_code=502)
+
+    @app.post("/api/pcs/{pc_id}/display/timer")
+    async def display_timer(pc_id: str, req: TimerReq):
+        pc = get_pc(pc_id)
+        code, data = await call(pc, "POST", "/display/timer", req.model_dump())
+        return outdated(pc, "the screens-off timer") if code == 404 else reply((code, data))
+
     @app.get("/api/pcs/{pc_id}/blockers")
     async def blockers(pc_id: str):
         return reply(await call(get_pc(pc_id), "GET", "/blockers"))
+
+    @app.post("/api/pcs/{pc_id}/blockers/act")
+    async def blockers_act(pc_id: str, req: BlockerActReq):
+        pc = get_pc(pc_id)
+        code, data = await call(pc, "POST", "/blockers/act", req.model_dump(), timeout=SLOW)
+        return outdated(pc, "the Close buttons") if code == 404 else reply((code, data))
 
     @app.post("/api/pcs/{pc_id}/power")
     async def power(pc_id: str, req: PowerReq):

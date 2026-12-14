@@ -65,6 +65,13 @@ class FakeAgents:
                 return httpx.Response(200, json={"ok": True, "message": f"{body['app']} is up."})
             case "POST", "/apps/stop":
                 return httpx.Response(200, json={"ok": True, "message": f"{body['app']} stopped."})
+            case "POST", "/display/timer":
+                if body.get("cancel"):
+                    return httpx.Response(200, json={"ok": True, "message": "Timer cancelled.", "active": False})
+                return httpx.Response(200, json={"ok": True, "message": "Screens will turn off in 10 minutes.",
+                                                 "active": True, "seconds_left": int(body["minutes"] * 60)})
+            case "POST", "/blockers/act":
+                return httpx.Response(200, json={"ok": True, "message": f"{body['action']}d {body['key']}"})
             case "POST", "/rc/stop":
                 return httpx.Response(200, json={"ok": True, "message": "Stopped."})
         return httpx.Response(404, json={"detail": "Not Found"})
@@ -287,3 +294,28 @@ def test_app_start_stop(setup):
     assert c.post("/api/pcs/redline/apps/start", json={"app": "../x"}).status_code == 422
     r = c.post("/api/pcs/vector/apps/start", json={"app": "comfyui"})
     assert r.status_code == 502 and "Can't reach Vector" in r.json()["message"]
+
+
+def test_screens_off_timer(setup):
+    c, fake = setup
+    r = c.post("/api/pcs/redline/display/timer", json={"minutes": 10}).json()
+    assert r["ok"] and r["seconds_left"] == 600
+    assert json.loads(fake.calls[-1].content) == {"minutes": 10, "cancel": False}
+    assert not c.post("/api/pcs/redline/display/timer", json={"cancel": True}).json()["active"]
+    assert c.post("/api/pcs/redline/display/timer", json={"minutes": 999}).status_code == 422
+
+
+def test_blocker_act_passes_key_only(setup):
+    c, fake = setup
+    r = c.post("/api/pcs/redline/blockers/act", json={"key": "kde|Firefox|video|", "action": "close"}).json()
+    assert r["ok"] and json.loads(fake.calls[-1].content) == {"key": "kde|Firefox|video|", "action": "close"}
+    assert c.post("/api/pcs/redline/blockers/act", json={"key": "x", "action": "kill -9"}).status_code == 422
+
+
+def test_old_agent_gets_update_hint(setup, monkeypatch):
+    c, fake = setup
+    orig = fake.__call__
+    monkeypatch.setattr(FakeAgents, "__call__", lambda self, req: httpx.Response(404, json={"detail": "Not Found"})
+                        if req.url.path.endswith("/display/timer") else orig(req))
+    r = c.post("/api/pcs/redline/display/timer", json={"minutes": 5})
+    assert r.status_code == 502 and "out of date" in r.json()["message"]

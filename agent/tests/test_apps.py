@@ -207,7 +207,7 @@ def test_only_rewrites_settings_text(tmp_path, monkeypatch):
         "CHANGE-ME-to-a-long-random-string", "x" * 40)
     new, seen = apps.set_only(example, ["comfyui"])
     assert seen == ["ComfyUI", "Kobold", "Lumiverse"]
-    assert new.count("hidden = true") == 2 and "# Claude Remote Control" in new  # comments kept
+    assert new.count("\nhidden = true") == 2 and "# Claude Remote Control" in new  # comments kept
     p = tmp_path / "c.toml"
     p.write_text(new)
     assert [s.name for s in config.load(p).services] == ["ComfyUI"]

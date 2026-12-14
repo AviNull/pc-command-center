@@ -23,6 +23,14 @@ log = logging.getLogger("pcagent")
 class DisplayReq(BaseModel):
     state: Literal["on", "off"]
 
+class TimerReq(BaseModel):
+    minutes: float | None = Field(default=None, gt=0, le=display.MAX_TIMER_MIN)
+    cancel: bool = False
+
+class BlockerActReq(BaseModel):
+    key: str = Field(max_length=1000)
+    action: Literal["close", "pause"]
+
 class PowerReq(BaseModel):
     action: Literal["reboot", "shutdown"]
     confirm: bool = False
@@ -52,6 +60,8 @@ class AppReq(BaseModel):
 def create_app(cfg: config.Config, comfy_client: comfy.Comfy | None = None) -> FastAPI:
     app = FastAPI(title="PC Command Center agent", version=__version__)
     cui = comfy_client or comfy.Comfy(cfg.comfy_url, cfg.comfy_workflows)
+    off_timer = display.OffTimer()
+    app.state.off_timer = off_timer
 
     @app.exception_handler(comfy.ComfyError)
     async def comfy_error(_request, exc: comfy.ComfyError):
@@ -69,15 +79,37 @@ def create_app(cfg: config.Config, comfy_client: comfy.Comfy | None = None) -> F
 
     @app.get("/api/v1/status", dependencies=[Depends(auth)])
     async def get_status():
-        return await run_in_threadpool(status.get_status, cfg.services)
+        s = await run_in_threadpool(status.get_status, cfg.services)
+        s["screens"] = await run_in_threadpool(display.get_screen_state)
+        s["screens"]["timer"] = off_timer.info()
+        return s
+
+    @app.get("/api/v1/display", dependencies=[Depends(auth)])
+    async def get_display():
+        d = await run_in_threadpool(display.get_screen_state)
+        return {**d, "timer": off_timer.info()}
 
     @app.post("/api/v1/display", dependencies=[Depends(auth)])
     async def set_display(req: DisplayReq):
-        return await run_in_threadpool(display.set_displays, req.state)
+        r = await run_in_threadpool(display.set_displays, req.state)
+        display.forget_screen_state()
+        return r
+
+    @app.post("/api/v1/display/timer", dependencies=[Depends(auth)])
+    def display_timer(req: TimerReq):
+        if req.cancel:
+            return off_timer.cancel()
+        if req.minutes is None:
+            return {"ok": False, "message": "Say how many minutes, or cancel.", **off_timer.info()}
+        return off_timer.start(req.minutes)
 
     @app.get("/api/v1/blockers", dependencies=[Depends(auth)])
     async def get_blockers():
         return await run_in_threadpool(blockers.get_blockers)
+
+    @app.post("/api/v1/blockers/act", dependencies=[Depends(auth)])
+    async def blockers_act(req: BlockerActReq):
+        return await run_in_threadpool(blockers.act, req.key, req.action)
 
     @app.post("/api/v1/power", dependencies=[Depends(auth)])
     def do_power(req: PowerReq):

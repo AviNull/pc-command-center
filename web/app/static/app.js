@@ -70,6 +70,15 @@ function report(r, fallback) {
   return r.ok !== false;
 }
 
+function fmtLeft(s) {
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const mm = h ? String(m).padStart(2, "0") : String(m);
+  return (h ? `${h}:` : "") + `${mm}:${String(sec).padStart(2, "0")}`;
+}
+
+const TIMER_PRESETS = [5, 10, 15, 30, 60];
+
 function fmtUptime(s) {
   if (s == null) return "";
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
@@ -96,6 +105,11 @@ class PcCard {
     const offBtn = el("button", { class: "btn primary", onclick: (e) => this.display(e.currentTarget, "off") }, "🌙 Screens off");
     const onBtn = el("button", { class: "btn", onclick: (e) => this.display(e.currentTarget, "on") }, "☀️ Screens on");
 
+    // "Screens: on/off" line, kept up to date by refresh().
+    this.screenLine = el("div", { class: "screen-line needs-online" });
+    // Timer: presets while idle, countdown + Cancel while running.
+    this.timerBox = el("div", { class: "needs-online" });
+
     this.blockersBody = el("div");
     const whyBtn = el("button", { class: "btn wide", onclick: (e) => this.loadBlockers(e.currentTarget) },
       "🤔 Why won't my screen turn off?");
@@ -116,8 +130,9 @@ class PcCard {
 
     this.root = el("section", { class: "card offline" },
       el("div", { class: "card-head" }, this.dot, el("h2", {}, name)),
-      this.sub, this.wakeRow, this.chips, this.services, this.appMsg,
+      this.sub, this.wakeRow, this.screenLine, this.chips, this.services, this.appMsg,
       el("div", { class: "row needs-online" }, offBtn, onBtn),
+      this.timerBox,
       el("div", { class: "needs-online" }, whyBtn, this.blockersBody),
       rc, power);
   }
@@ -129,6 +144,7 @@ class PcCard {
     this.dot.className = "dot " + (online ? "on" : "off");
     this.chips.replaceChildren();
     this.services.replaceChildren();
+    if (!online || !r.status) this.screenLine.replaceChildren();
     if (!online) {
       this.sub.textContent = r.message || "Offline";
       return;
@@ -139,6 +155,8 @@ class PcCard {
       return;
     }
     this.sub.textContent = `Online · up ${fmtUptime(s.uptime_seconds)}`;
+    this.showScreens(s.screens);
+    this.showTimer(s.screens ? s.screens.timer : undefined);
     const t = s.temps || {};
     const temp = (label, v) => v == null ? null :
       el("span", { class: "chip" + (v >= 80 ? " hot" : "") }, `${label} ${Math.round(v)}°`);
@@ -259,19 +277,94 @@ class PcCard {
 
   async display(btn, state) {
     await busy(btn, async () => report(await api(`${this.base}/display`, { state }), "Done."));
+    // Monitors take a moment to change power state; check again so the status line catches up.
+    setTimeout(() => this.refresh(), 2500);
+  }
+
+  showScreens(sc) {
+    if (!sc) {  // agent from before this feature
+      this.screenLine.replaceChildren(el("span", { class: "small muted" },
+        "Screens: unknown (update this PC's agent to see this)"));
+      return;
+    }
+    const list = sc.screens || [];
+    const onCount = list.filter((x) => x.on).length;
+    let icon, text, cls;
+    if (sc.state === "on") { icon = "💡"; text = list.length > 1 ? `Screens are ON (all ${list.length})` : "Screen is ON"; cls = "lit"; }
+    else if (sc.state === "off") { icon = "🌙"; text = list.length > 1 ? `Screens are OFF (all ${list.length})` : "Screen is OFF"; cls = "dark"; }
+    else if (sc.state === "some") { icon = "💡"; text = `${onCount} of ${list.length} screens ON`; cls = "lit"; }
+    else { icon = "❔"; text = "Screens: can't tell"; cls = "unknown"; }
+    const detail = sc.state === "some" ? list.map((x) => `${x.name} ${x.on ? "on" : "off"}`).join(", ")
+      : sc.state === "unknown" ? (sc.message || "") : "";
+    this.screenLine.replaceChildren(el("div", { class: "screen-state " + cls },
+      el("span", { "aria-hidden": "true" }, icon), " ", el("b", {}, text),
+      detail ? el("span", { class: "small muted" }, " · " + detail) : ""));
+  }
+
+  showTimer(t) {
+    clearInterval(this.tick);
+    if (t === undefined) { this.timerBox.replaceChildren(); return; }
+    if (t && t.active) {
+      const due = Date.now() + t.seconds_left * 1000;
+      const left = el("b", {}, fmtLeft(t.seconds_left));
+      this.tick = setInterval(() => {
+        const s = (due - Date.now()) / 1000;
+        left.textContent = fmtLeft(s);
+        if (s <= 0) { clearInterval(this.tick); setTimeout(() => this.refresh(), 3000); }
+      }, 1000);
+      this.timerBox.replaceChildren(el("div", { class: "timer-run" },
+        el("span", {}, "⏲️ Screens off in ", left),
+        el("button", { class: "btn mini-wide", onclick: (e) => this.setTimer(e.currentTarget, null) }, "Cancel")));
+      return;
+    }
+    const open = this.timerDetails && this.timerDetails.open;
+    this.timerDetails = el("details", { class: "inner timer", open },
+      el("summary", {}, "⏲️ Screens off later…"),
+      el("div", { class: "presets" }, TIMER_PRESETS.map((m) =>
+        el("button", { class: "btn", onclick: (e) => this.setTimer(e.currentTarget, m) }, m >= 60 ? `${m / 60} hr` : `${m} min`))));
+    this.timerBox.replaceChildren(this.timerDetails);
+  }
+
+  async setTimer(btn, minutes) {
+    await busy(btn, async () => {
+      const r = await api(`${this.base}/display/timer`, minutes ? { minutes } : { cancel: true });
+      if (report(r, "Done.") && this.timerDetails) this.timerDetails.open = false;
+      if (r.active !== undefined) this.showTimer(r);
+    });
+  }
+
+  blockerRow(i) {
+    const actions = [];
+    if (!i.harmless) {
+      if (i.can_pause) actions.push(el("button", { class: "btn", onclick: (e) => this.blockerAct(e.currentTarget, i, "pause") }, "Pause video"));
+      if (i.can_close) actions.push(el("button", { class: "btn danger", onclick: (e) => this.blockerAct(e.currentTarget, i, "close") }, i.close_label || "Close it"));
+    }
+    return el("div", { class: "item" + (i.harmless ? " harmless" : "") },
+      el("b", {}, `${i.who}${i.why ? ` (${i.why})` : ""}`),
+      el("span", { class: "small" }, i.what_plain || i.what || ""),
+      i.source === "kde" ? el("span", { class: "small muted" }, " · KDE") : "",
+      actions.length ? el("div", { class: "row tight" }, actions) : "",
+      !i.harmless && !i.can_close && i.close_note ? el("p", { class: "small muted note" }, "Can't close: " + i.close_note) : "");
+  }
+
+  async blockerAct(btn, item, action) {
+    if (action === "close") {
+      const ok = await confirmBox(`${item.close_label || "Close it"}?`, item.close_warning || "Anything unsaved in it is lost.",
+        item.close_label || "Close it");
+      if (!ok) return;
+    }
+    await busy(btn, async () => report(await api(`${this.base}/blockers/act`, { key: item.key, action }), "Done."));
+    await this.loadBlockers(null);
   }
 
   async loadBlockers(btn) {
-    await busy(btn, async () => {
+    const run = async () => {
       const r = await api(`${this.base}/blockers`);
       if (r.ok === false) return report(r);
       const items = r.items || [];
       const real = items.filter((i) => !i.harmless);
       const harmless = items.filter((i) => i.harmless);
-      const row = (i) => el("div", { class: "item" + (i.harmless ? " harmless" : "") },
-        el("b", {}, `${i.who}${i.why ? ` (${i.why})` : ""}`),
-        el("span", { class: "small" }, i.what_plain || i.what || ""),
-        i.source === "kde" ? el("span", { class: "small muted" }, " · KDE") : "");
+      const row = (i) => this.blockerRow(i);
       this.blockersBody.replaceChildren(el("div", { class: "panel" },
         el("p", { class: "verdict " + (r.screen_off_blocked ? "bad" : "good") },
           r.summary || (r.screen_off_blocked ? "Something is keeping the screen on." : "Nothing is blocking the screen from turning off.")),
@@ -279,7 +372,8 @@ class PcCard {
         harmless.length ? el("details", {}, el("summary", { class: "small muted" }, `${harmless.length} harmless system item(s)`), harmless.map(row)) : "",
         (r.errors || []).length ? el("p", { class: "small muted" }, "Couldn't check everything: " + r.errors.join("; ")) : "",
         el("button", { class: "btn wide", onclick: () => this.blockersBody.replaceChildren() }, "Hide")));
-    });
+    };
+    return btn ? busy(btn, run) : run();
   }
 
   async loadRc() {
