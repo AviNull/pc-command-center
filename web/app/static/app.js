@@ -79,6 +79,12 @@ function fmtLeft(s) {
 
 const TIMER_PRESETS = [5, 10, 15, 30, 60];
 
+function fmtGb(gb) {
+  if (gb == null) return "?";
+  if (gb >= 1000) return `${(gb / 1024).toFixed(gb >= 10240 ? 0 : 1)} TB`;
+  return `${gb >= 100 ? Math.round(gb) : gb.toFixed(1).replace(/\.0$/, "")} GB`;
+}
+
 function fmtUptime(s) {
   if (s == null) return "";
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
@@ -99,6 +105,12 @@ class PcCard {
     this.dot = el("span", { class: "dot" });
     this.sub = el("div", { class: "sub" }, "Checking…");
     this.chips = el("div", { class: "chips" });
+    // GPU and disk watch: drive warnings, GPU meter, and a fold-out list of drives.
+    this.driveWarn = el("div");
+    this.gpuBox = el("div");
+    this.drivesSummary = el("summary", {}, "💾 Drives");
+    this.drivesBody = el("div");
+    this.drivesBox = el("details", { class: "needs-online", hidden: true }, this.drivesSummary, this.drivesBody);
     this.services = el("div", { class: "apps" });
     this.appMsg = el("div");
 
@@ -130,11 +142,11 @@ class PcCard {
 
     this.root = el("section", { class: "card offline" },
       el("div", { class: "card-head" }, this.dot, el("h2", {}, name)),
-      this.sub, this.wakeRow, this.screenLine, this.chips, this.services, this.appMsg,
+      this.sub, this.wakeRow, this.driveWarn, this.screenLine, this.chips, this.gpuBox, this.services, this.appMsg,
       el("div", { class: "row needs-online" }, offBtn, onBtn),
       this.timerBox,
       el("div", { class: "needs-online" }, whyBtn, this.blockersBody),
-      rc, power);
+      this.drivesBox, rc, power);
   }
 
   async refresh() {
@@ -144,7 +156,7 @@ class PcCard {
     this.dot.className = "dot " + (online ? "on" : "off");
     this.chips.replaceChildren();
     this.services.replaceChildren();
-    if (!online || !r.status) this.screenLine.replaceChildren();
+    if (!online || !r.status) { this.screenLine.replaceChildren(); this.gpuBox.replaceChildren(); this.driveWarn.replaceChildren(); }
     if (!online) {
       this.sub.textContent = r.message || "Offline";
       return;
@@ -160,10 +172,14 @@ class PcCard {
     const t = s.temps || {};
     const temp = (label, v) => v == null ? null :
       el("span", { class: "chip" + (v >= 80 ? " hot" : "") }, `${label} ${Math.round(v)}°`);
+    const gpus = s.gpus || [];
     this.chips.append(
-      ...[temp("CPU", t.cpu_c), temp("GPU", t.gpu_c), temp("NVMe", t.nvme_c)].filter(Boolean),
+      // GPU temp moves into the GPU meter when the agent reports one.
+      ...[temp("CPU", t.cpu_c), gpus.length ? null : temp("GPU", t.gpu_c), temp("NVMe", t.nvme_c)].filter(Boolean),
       s.cpu_percent != null ? el("span", { class: "chip" }, `CPU ${Math.round(s.cpu_percent)}%`) : "",
       s.memory_percent != null ? el("span", { class: "chip" }, `RAM ${Math.round(s.memory_percent)}%`) : "");
+    this.showGpus(gpus);
+    this.showDrives(s.drives);
     const chips = el("div", { class: "chips" });
     this.lastServices = s.services || [];
     for (const svc of s.services || []) {
@@ -173,6 +189,41 @@ class PcCard {
       chips.append(el("span", { class: "chip " + (svc.running ? "run" : "stop") }, label));
     }
     if (chips.childElementCount) this.services.append(chips);
+  }
+
+  // 🎮 Radeon RX 9070 XT  [=======    ]  VRAM 12.1 GB of 16 GB · 64° (hotspot 78°) · 98% busy · 212 W
+  showGpus(gpus) {
+    this.gpuBox.replaceChildren(...gpus.map((g) => {
+      const pct = g.vram_percent ?? 0;
+      // Cards are sold as "16 GB" but report 15.9 GiB, so round the total.
+      const vram = g.vram_total_gb ? `VRAM ${fmtGb(g.vram_used_gb)} of ${Math.round(g.vram_total_gb)} GB` : "VRAM ?";
+      const hot = Math.max(g.temp_c ?? 0, (g.hotspot_c ?? 0) - 15) >= 80;
+      const bits = [el("b", {}, vram)];
+      if (g.temp_c != null) bits.push(el("span", { class: hot ? "warn-text" : "" },
+        `${Math.round(g.temp_c)}°` + (g.hotspot_c != null ? ` (hotspot ${Math.round(g.hotspot_c)}°)` : "")));
+      if (g.busy_percent != null) bits.push(`${Math.round(g.busy_percent)}% busy`);
+      if (g.power_w != null) bits.push(`${Math.round(g.power_w)} W`);
+      const parts = bits.flatMap((b, i) => (i ? [" · ", b] : [b]));
+      return el("div", { class: "meter gpu" },
+        el("div", { class: "meter-head" }, el("b", {}, "🎮 " + (g.name || "GPU"))),
+        el("div", { class: "bar" + (pct >= 90 ? " full" : "") }, el("span", { style: `width:${Math.min(100, pct)}%` })),
+        el("div", { class: "small muted" }, ...parts));
+    }));
+  }
+
+  showDrives(drives) {
+    if (!drives) { this.drivesBox.hidden = true; this.driveWarn.replaceChildren(); return; }
+    this.drivesBox.hidden = false;
+    const bad = drives.filter((d) => d.level !== "ok");
+    this.driveWarn.replaceChildren(...bad.map((d) => el("div", { class: "drive-warn " + d.level },
+      `${d.level === "critical" ? "🚨" : "⚠️"} ${d.label} drive is ${Math.round(d.percent)}% full, ${fmtGb(d.free_gb)} left`)));
+    this.drivesSummary.textContent = "💾 Drives · " + (bad.length
+      ? `${bad.length} nearly full` : drives.length === 1 ? "plenty of room" : `all ${drives.length} have room`);
+    this.drivesBody.replaceChildren(...drives.map((d) => el("div", { class: "meter" },
+      el("div", { class: "meter-head" }, el("b", {}, d.label),
+        el("span", { class: "small muted" }, `${fmtGb(d.free_gb)} free of ${fmtGb(d.total_gb)}`)),
+      el("div", { class: "bar " + d.level }, el("span", { style: `width:${Math.min(100, d.percent)}%` })),
+      el("div", { class: "small muted" }, `${d.mount} · ${Math.round(d.percent)}% used`))));
   }
 
   // One line per app: ● ComfyUI  running :8188  [Stop]

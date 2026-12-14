@@ -9,7 +9,7 @@ import time
 
 import psutil
 
-from . import apps
+from . import apps, hardware
 from .config import Service
 from .util import run
 
@@ -68,4 +68,6 @@ def get_status(svcs: list[Service]) -> dict:
         "disk_root_percent": disk.percent,
         "temps": temperatures(),
         "services": services(svcs),
+        "gpus": hardware.gpus(),
+        "drives": hardware.drives(),
     }

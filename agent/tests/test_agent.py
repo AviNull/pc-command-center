@@ -40,6 +40,7 @@ def test_status_shape(client):
     assert j["uptime_seconds"] > 0
     assert {s["name"] for s in j["services"]} == {"ComfyUI", "Kobold", "Lumiverse"}
     assert set(j["temps"]) == {"cpu_c", "gpu_c", "nvme_c"}
+    assert isinstance(j["gpus"], list) and isinstance(j["drives"], list)
 
 
 def test_power_requires_confirm(client, monkeypatch):
