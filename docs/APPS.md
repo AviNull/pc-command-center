@@ -9,7 +9,7 @@ You don't have to type anything. The agent uses the first of these that fits:
 1. **You wrote it down.** A `start` (or `unit`) line for the app in `~/.config/pc-agent/config.toml` (see below).
 2. **Your own systemd service.** If `comfyui.service`, `koboldcpp.service` or `lumiverse.service` exists in `~/.config/systemd/user`, Start and Stop just start and stop that service. (This is how Redline runs ComfyUI and Kobold.)
 3. **You started it once.** While the agent is running, start the app the way you normally do. Within a minute the agent notices it and remembers the exact command, folder and settings.
-4. **A standard install.** For example `~/ComfyUI` with a `venv` folder inside, or `~/Projects/Lumiverse` with its `start.sh` (started with `--no-runner`, since the runner screen needs a real terminal).
+4. **A standard install.** For example `~/ComfyUI` with a `venv` folder inside, or `~/Projects/Lumiverse` with its `start.sh`. Lumiverse is started with its runner inside a pseudo-terminal (`script`), because Lumiverse's own Update and Restart buttons need the runner and the runner needs a terminal. Its output still goes to the journal.
 
 ## Apps that share the graphics card
 
