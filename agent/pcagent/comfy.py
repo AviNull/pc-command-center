@@ -353,6 +353,19 @@ class Comfy:
         except httpx.HTTPError:
             return False
 
+    def object_info(self) -> dict:
+        """Every node type this ComfyUI has, with its inputs and allowed values (models, LoRAs…)."""
+        try:
+            r = self.http.get(self.url + "/object_info", timeout=httpx.Timeout(60.0, connect=3.0))
+        except httpx.HTTPError as e:
+            raise ComfyError("ComfyUI isn't answering. Start it first.") from e
+        if r.status_code != 200:
+            raise ComfyError(f"ComfyUI said {r.status_code} when asked what's installed.")
+        data = r.json()
+        if not isinstance(data, dict):
+            raise ComfyError("ComfyUI gave an odd answer when asked what's installed.")
+        return data
+
     def info(self) -> dict:
         return {
             "online": self.online(),
@@ -372,6 +385,19 @@ class Comfy:
         seed: int | None,
     ) -> dict:
         graph = self.workflows.load(workflow)
+        return self.generate_graph(graph, workflow, prompt, negative, width, height, seed)
+
+    def generate_graph(
+        self,
+        graph: dict,
+        workflow: str,
+        prompt: str | None,
+        negative: str | None,
+        width: int | None,
+        height: int | None,
+        seed: int | None,
+    ) -> dict:
+        """Queue a workflow that may not be saved as a file yet (Claude mode tries new ones first)."""
         filled, used = fill(graph, prompt, negative, clean_size(width), clean_size(height), seed)
         self._ensure_ws()
         r = self._post("/prompt", {"prompt": filled, "client_id": self.client_id})
@@ -385,6 +411,7 @@ class Comfy:
         with self.lock:
             self._prune()
             self.jobs[pid] = Job(pid, workflow, used)
+            self._graphs[workflow] = graph
         return {"ok": True, "prompt_id": pid, "seed": used, "message": "Sent to ComfyUI."}
 
     def job(self, prompt_id: str) -> dict:

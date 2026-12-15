@@ -120,3 +120,12 @@ Body `{"prompt_id": "..."}`. Removes it from the queue, or stops it if running.
 
 ### `GET /comfy/image?filename=&subfolder=&type=output`
 The image bytes from ComfyUI.
+
+### `POST /comfy/claude` (Claude mode)
+Body `{"idea": "plain words", "workflow": "", "generate": true}`. `workflow` is `""` (Claude picks), `"__new__"` (build a new one) or a saved workflow's name. Starts Claude Code headless (`claude -p`, your normal Claude login) in `~/.local/state/pc-agent/claude-gen`, a folder the agent fills with ComfyUI's `/object_info` (one file per node), the installed models and your saved workflows. Claude may only read that folder (Read/Grep/Glob). New workflows are checked against `/object_info` (node types, required inputs, allowed values, links) and sent back to Claude to fix, twice at most, then saved as `Claude - <name>.json` in the first workflows folder. Returns `{"ok": true, "id": "..."}`, or `ok: false` (with `id`) if Claude is already working on one. Set `claude_model` in the config to pick a model.
+
+### `GET /comfy/claude/{id}`
+`state`: `working` (`step`, `seconds`), `done` (`result: {workflow, new_workflow, prompt, negative, width, height, note, prompt_id?, seed?}`; `prompt_id` is there when `generate` was true), `error` / `cancelled` / `lost` (`message`).
+
+### `POST /comfy/claude/cancel`
+Body `{"id": "..."}`. Stops Claude.

@@ -15,7 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import __version__, apps, blockers, claude_rc, comfy, config, display, power, status
+from . import __version__, apps, blockers, claude_gen, claude_rc, comfy, config, display, power, status
 
 log = logging.getLogger("pcagent")
 
@@ -63,16 +63,30 @@ class ComfyCancelReq(BaseModel):
     prompt_id: str = Field(pattern=PROMPT_ID)
 
 
+class ClaudeGenReq(BaseModel):
+    idea: str = Field(min_length=1, max_length=4000)
+    workflow: str = Field(default="", max_length=200)  # "" = Claude picks, "__new__" = build a new one
+    generate: bool = True
+
+
+JOB_ID = r"^[a-f0-9]{1,40}$"
+
+
+class ClaudeCancelReq(BaseModel):
+    id: str = Field(pattern=JOB_ID)
+
+
 class AppReq(BaseModel):
     app: str = Field(max_length=64)
 
 
-def create_app(cfg: config.Config, comfy_client: comfy.Comfy | None = None) -> FastAPI:
+def create_app(cfg: config.Config, comfy_client: comfy.Comfy | None = None, claude_runner=None) -> FastAPI:
     app = FastAPI(title="PC Command Center agent", version=__version__)
     # One app start/stop at a time. Two quick taps (Start ComfyUI, then Start Kobold) must not both
     # "stop the other one, then start" at once and end up with both on the graphics card.
     app_lock = threading.Lock()
     cui = comfy_client or comfy.Comfy(cfg.comfy_url, cfg.comfy_workflows)
+    gen = claude_gen.ClaudeGen(cui, cfg.claude_path, cfg.claude_model, runner=claude_runner)
     off_timer = display.OffTimer()
     app.state.off_timer = off_timer
 
@@ -190,6 +204,18 @@ def create_app(cfg: config.Config, comfy_client: comfy.Comfy | None = None) -> F
     @app.post("/api/v1/comfy/cancel", dependencies=[Depends(auth)])
     async def comfy_cancel(req: ComfyCancelReq):
         return await run_in_threadpool(cui.cancel, req.prompt_id)
+
+    @app.post("/api/v1/comfy/claude", dependencies=[Depends(auth)])
+    def comfy_claude(req: ClaudeGenReq):
+        return gen.start(req.idea, req.workflow, req.generate)
+
+    @app.get("/api/v1/comfy/claude/{job_id}", dependencies=[Depends(auth)])
+    def comfy_claude_job(job_id: str = Path(pattern=JOB_ID)):
+        return gen.get(job_id)
+
+    @app.post("/api/v1/comfy/claude/cancel", dependencies=[Depends(auth)])
+    def comfy_claude_cancel(req: ClaudeCancelReq):
+        return gen.cancel(req.id)
 
     @app.get("/api/v1/comfy/image", dependencies=[Depends(auth)])
     async def comfy_image(filename: str, subfolder: str = "", type: str = Query("output")):

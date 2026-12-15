@@ -830,6 +830,7 @@ const SIZES = [
 ];
 const GEN_KEY = "pcc-generate";
 const JOB_GIVE_UP_MS = 3 * 60000;
+const CLAUDE_NEW = "__new__"; // Claude mode: "build me a new workflow"
 
 function loadSaved() {
   try {
@@ -850,6 +851,10 @@ class GenerateCard {
     this.pcId = preferred.id;
     this.workflows = [];
     this.pollTimer = null;
+    this.claudeTimer = null;
+    this.mode = saved.mode === "claude" ? "claude" : "manual";
+    this.reachable = false; // the PC answered (Claude mode can run even with no saved workflows)
+    this.manualReady = false; // there's at least one usable workflow
     this.build(saved);
   }
 
@@ -981,17 +986,82 @@ class GenerateCard {
     );
     this.help = el("div");
 
+    // ---- Claude mode: type an idea, Claude Code on the PC writes the prompt (and can build workflows)
+    this.modeBtns = {
+      manual: el("button", { type: "button", class: "seg-btn", onclick: () => this.setMode("manual") }, "Manual"),
+      claude: el("button", { type: "button", class: "seg-btn", onclick: () => this.setMode("claude") }, "🤖 Claude"),
+    };
+    this.modeBar = el(
+      "div",
+      { class: "seg", role: "group", "aria-label": "Mode" },
+      this.modeBtns.manual,
+      this.modeBtns.claude,
+    );
+    this.idea = el("textarea", {
+      rows: 4,
+      placeholder:
+        "Your idea, in plain words. e.g. “a cozy cabin in the snow at night, watercolor” or “make me a workflow with my anime LoRA and a hires fix”",
+      "aria-label": "Your idea",
+    });
+    this.idea.value = saved.idea || "";
+    this.claudeWf = el("select", {
+      "aria-label": "Workflow for Claude",
+      onchange: () => savePart({ claudeWf: this.claudeWf.value }),
+    });
+    this.autoGo = el("input", {
+      type: "checkbox",
+      checked: saved.autoGo !== false,
+      onchange: () => savePart({ autoGo: this.autoGo.checked }),
+    });
+    this.askBtn = el(
+      "button",
+      { class: "btn primary wide", onclick: (e) => this.askClaude(e.currentTarget) },
+      "🤖 Ask Claude",
+    );
+    this.claudeOut = el("div");
+    this.claudeForm = el(
+      "div",
+      {},
+      el("label", { class: "field" }, el("span", { class: "small muted" }, "What do you want?"), this.idea),
+      el("label", { class: "field" }, el("span", { class: "small muted" }, "Workflow"), this.claudeWf),
+      el("label", { class: "check" }, this.autoGo, " Generate right away"),
+      el("div", { class: "row" }, this.askBtn),
+      el(
+        "p",
+        { class: "small muted" },
+        "Claude Code on the PC picks the workflow and writes the prompt. Uses your normal Claude plan. Usually 15 to 60 seconds.",
+      ),
+      this.claudeOut,
+    );
+    if (saved.claudeLast) this.showClaude(saved.claudeLast, false);
+
     this.root = el(
       "section",
       { class: "card gen" },
       el("div", { class: "card-head" }, el("h2", {}, "🎨 Generate"), this.pcSelect),
       this.status,
+      this.modeBar,
       this.help,
       this.form,
+      this.claudeForm,
       this.progress,
       this.result,
     );
     this.sizeChanged();
+    this.setMode(this.mode);
+  }
+
+  setMode(mode) {
+    this.mode = mode;
+    savePart({ mode });
+    for (const [m, b] of Object.entries(this.modeBtns)) {
+      b.classList.toggle("on", m === mode);
+      b.setAttribute("aria-pressed", String(m === mode));
+    }
+    this.modeBar.hidden = !this.reachable;
+    this.help.hidden = mode !== "manual";
+    this.form.hidden = mode !== "manual" || !this.manualReady;
+    this.claudeForm.hidden = mode !== "claude" || !this.reachable;
   }
 
   sizeChanged() {
@@ -1005,9 +1075,11 @@ class GenerateCard {
     this.help.replaceChildren();
     if (r.ok === false) {
       this.status.textContent = r.message;
-      this.form.hidden = true;
+      this.reachable = this.manualReady = false;
+      this.setMode(this.mode);
       return;
     }
+    this.reachable = true;
     this.status.replaceChildren(
       el("span", { class: `dot inline ${r.online ? "on" : "off"}` }),
       r.online
@@ -1016,8 +1088,16 @@ class GenerateCard {
     );
     this.workflows = r.workflows || [];
     const usable = this.workflows.filter((w) => w.ok);
+    const keepClaude = this.claudeWf.value || loadSaved().claudeWf || "";
+    this.claudeWf.replaceChildren(
+      el("option", { value: "" }, "Claude picks the best one"),
+      el("option", { value: CLAUDE_NEW, selected: keepClaude === CLAUDE_NEW }, "Build a new workflow"),
+      ...usable.map((w) => el("option", { value: w.name, selected: w.name === keepClaude }, `Use “${w.name}”`)),
+    );
+    this.manualReady = usable.length > 0;
+    this.setMode(this.mode);
+    this.resumeClaude();
     if (!usable.length) {
-      this.form.hidden = true;
       this.help.replaceChildren(
         el(
           "div",
@@ -1031,7 +1111,7 @@ class GenerateCard {
             ". Move the saved .json file into this folder:",
           ),
           el("pre", { class: "tail" }, (r.folders || [])[0] || "~/ComfyUI Phone Workflows"),
-          el("p", { class: "small muted" }, "Then tap ↻ at the top."),
+          el("p", { class: "small muted" }, "Then tap ↻ at the top. Or switch to 🤖 Claude and ask it to build one."),
           ...this.workflows
             .filter((w) => !w.ok)
             .map((w) => el("p", { class: "small warn-text" }, `${w.file}: ${w.problem}`)),
@@ -1039,7 +1119,6 @@ class GenerateCard {
       );
       return;
     }
-    this.form.hidden = false;
     const saved = loadSaved();
     const keep = this.wfSelect.value || saved.workflow;
     this.wfSelect.replaceChildren(
@@ -1108,7 +1187,7 @@ class GenerateCard {
   track(id, seed) {
     clearTimeout(this.pollTimer);
     const base = this.base;
-    this.goBtn.disabled = true;
+    this.goBtn.disabled = this.askBtn.disabled = true;
     const bar = el("div", { class: "bar" }, el("span"));
     const label = el("p", { class: "small" }, "Sent to ComfyUI…");
     const cancel = el("button", { class: "btn", onclick: (e) => this.cancel(e.currentTarget, base, id) }, "Cancel");
@@ -1151,7 +1230,7 @@ class GenerateCard {
 
   finish(r, seed, base) {
     this.pollTimer = null;
-    this.goBtn.disabled = false;
+    this.goBtn.disabled = this.askBtn.disabled = false;
     this.progress.replaceChildren();
     savePart({ job: null });
     if (r.state !== "done") {
@@ -1210,6 +1289,165 @@ class GenerateCard {
       ),
     );
     toast("Image ready.");
+  }
+
+  // ---- Claude mode
+
+  async askClaude(btn) {
+    const idea = this.idea.value.trim();
+    if (!idea) return toast("Type an idea first.", true);
+    savePart({ idea: this.idea.value, claudeWf: this.claudeWf.value, autoGo: this.autoGo.checked });
+    const body = { idea, workflow: this.claudeWf.value, generate: this.autoGo.checked };
+    const r = await busy(btn, () => api(`${this.base}/claude`, body));
+    if (!r) return;
+    if (r.ok === false && !r.id) return report(r);
+    if (r.ok === false) toast(r.message); // already working on one: show that one
+    savePart({ claudeJob: { pc: this.pcId, id: r.id, started: Date.now() } });
+    this.claudeOut.replaceChildren();
+    this.result.replaceChildren();
+    this.trackClaude(r.id);
+  }
+
+  resumeClaude() {
+    const job = loadSaved().claudeJob;
+    if (job && job.pc === this.pcId && !this.claudeTimer && Date.now() - job.started < 3600e3) this.trackClaude(job.id);
+  }
+
+  trackClaude(id) {
+    clearTimeout(this.claudeTimer);
+    const base = this.base;
+    this.askBtn.disabled = this.goBtn.disabled = true;
+    const bar = el("div", { class: "bar waiting" }, el("span"));
+    const label = el("p", { class: "small" }, "Asking Claude…");
+    const cancel = el(
+      "button",
+      {
+        class: "btn",
+        onclick: (e) =>
+          busy(e.currentTarget, async () => report(await api(`${base}/claude/cancel`, { id }), "Cancelled.")),
+      },
+      "Cancel",
+    );
+    this.progress.replaceChildren(el("div", { class: "panel" }, label, bar, el("div", { class: "row" }, cancel)));
+    let lastGood = Date.now();
+    const tick = async () => {
+      const r = await api(`${base}/claude/${encodeURIComponent(id)}`);
+      if (r.state === "working") {
+        lastGood = Date.now();
+        label.textContent = `${r.step} (${r.seconds}s)`;
+      } else if (r.state === "done") {
+        return this.claudeFinished(r.result, base);
+      } else if (r.state) {
+        return this.claudeFailed(r.message || "Claude stopped.", r.state === "cancelled");
+      } else if (!r.unreachable && Date.now() - lastGood > JOB_GIVE_UP_MS) {
+        return this.claudeFailed(`${r.message} Gave up waiting for Claude.`);
+      } else {
+        label.textContent = `${r.message} Still trying…`;
+      }
+      this.claudeTimer = setTimeout(tick, document.hidden ? 4000 : 1500);
+    };
+    tick();
+  }
+
+  claudeFailed(message, quiet = false) {
+    this.claudeTimer = null;
+    this.askBtn.disabled = this.goBtn.disabled = false;
+    this.progress.replaceChildren();
+    savePart({ claudeJob: null });
+    if (quiet) return toast(message);
+    this.claudeOut.replaceChildren(el("div", { class: "panel" }, el("p", { class: "verdict bad" }, message)));
+  }
+
+  async claudeFinished(res, base) {
+    this.claudeTimer = null;
+    this.askBtn.disabled = this.goBtn.disabled = false;
+    this.progress.replaceChildren();
+    savePart({ claudeJob: null, claudeLast: res });
+    if (res.new_workflow) await this.load(); // show the new workflow in the lists
+    this.fillFromClaude(res);
+    this.showClaude(res, true);
+    if (res.prompt_id && base === this.base) {
+      savePart({ job: { pc: this.pcId, id: res.prompt_id, seed: res.seed, started: Date.now() } });
+      this.track(res.prompt_id, res.seed);
+    } else if (res.prompt_id) {
+      toast("Claude's image is generating on the other PC.");
+    } else {
+      toast("Claude's done. Check it, then tap Generate.");
+    }
+  }
+
+  // Put Claude's choices into the Manual boxes, so "Generate this" and Manual mode use them.
+  fillFromClaude(res) {
+    if (res.workflow && [...this.wfSelect.options].some((o) => o.value === res.workflow)) {
+      this.wfSelect.value = res.workflow;
+      this.pickWorkflow(false);
+    }
+    this.prompt.value = res.prompt || "";
+    this.negative.value = res.negative || "";
+    if (res.width && res.height) {
+      const key = `${res.width}x${res.height}`;
+      if (SIZES.some(([v]) => v === key)) this.size.value = key;
+      else {
+        this.size.value = "custom";
+        this.w.value = res.width;
+        this.h.value = res.height;
+      }
+    } else this.size.value = "workflow";
+    this.seed.value = "";
+    this.sizeChanged();
+    savePart({ prompt: this.prompt.value, negative: this.negative.value, seed: "", w: this.w.value, h: this.h.value });
+  }
+
+  showClaude(res, fresh) {
+    const line = (label, text) =>
+      text
+        ? el(
+            "div",
+            { class: "claude-line" },
+            el("span", { class: "small muted" }, label),
+            el("div", { class: "small pre" }, text),
+          )
+        : "";
+    const size = res.width && res.height ? `${res.width}×${res.height}` : "Workflow's size";
+    const go = el(
+      "button",
+      {
+        class: "btn primary",
+        onclick: (e) => {
+          this.fillFromClaude(res);
+          this.generate(e.currentTarget);
+        },
+      },
+      res.prompt_id && fresh ? "✨ Again" : "✨ Generate this",
+    );
+    const edit = el(
+      "button",
+      {
+        class: "btn",
+        onclick: () => {
+          this.fillFromClaude(res);
+          this.setMode("manual");
+          toast("Claude's prompt is in the boxes. Tweak and generate.");
+        },
+      },
+      "Edit in Manual",
+    );
+    this.claudeOut.replaceChildren(
+      el(
+        "div",
+        { class: "panel" },
+        el("p", { class: "verdict good" }, fresh ? "🤖 Claude's pick" : "🤖 Claude's last pick"),
+        res.note ? el("p", { class: "small" }, res.note) : "",
+        res.new_workflow
+          ? el("p", { class: "small good-text" }, `New workflow saved: “${res.new_workflow}”. It's in Manual mode too.`)
+          : "",
+        line("Workflow", res.workflow),
+        line("Prompt", res.prompt),
+        line("Negative prompt", res.negative),
+        line("Size", size),
+        el("div", { class: "row" }, go, edit),
+      ),
+    );
   }
 
   async share(btn, src, name) {
