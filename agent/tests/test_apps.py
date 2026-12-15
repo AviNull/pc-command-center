@@ -1,4 +1,5 @@
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -71,7 +72,8 @@ def test_lumiverse_found(isolated):
     (d / "start.sh").write_text("")
     (d / "package.json").write_text("{}")
     p = apps.plan(Service("Lumiverse", 7860, ["lumiverse"]))
-    assert p["argv"] == ["bash", "./start.sh", "--no-runner"] and p["cwd"] == str(d)
+    assert p["argv"][1:] == ["-qfec", "bash ./start.sh", "/dev/null"] and p["cwd"] == str(d)
+    assert apps._base(p["argv"][0]) == "script" and p["env"]["SHELL"] == "/bin/bash"
 
 
 def test_absolute_keeps_venv_path(tmp_path):
@@ -138,9 +140,29 @@ def test_forced_stop(tmp_path):
     assert not apps.Snapshot().hit(svc)
 
 
-def test_learned_lumiverse_gets_no_runner():
+@pytest.mark.parametrize(
+    ("learned", "inner"),
+    [
+        (["/usr/bin/bash", "./start.sh"], "/usr/bin/bash ./start.sh"),
+        (["/usr/bin/bash", "./start.sh", "--no-runner"], "/usr/bin/bash ./start.sh"),  # old agent starts
+        (["/usr/bin/fish", "-c", "./start.sh"], "/usr/bin/fish -c ./start.sh"),  # started from tmux
+        (["/usr/bin/fish", "-c", "./start.sh --no-runner"], "/usr/bin/fish -c ./start.sh"),
+    ],
+)
+def test_learned_lumiverse_runs_with_runner_in_a_terminal(learned, inner):
+    """The runner needs a terminal; without it Lumiverse's update/restart buttons don't work."""
+    apps._save_learned({"lumiverse": {"argv": learned, "cwd": "/x", "env": {"SHELL": "/bin/fish"}}})
+    p = apps.plan(Service("Lumiverse", 7860, ["lumiverse"]))
+    assert apps._base(p["argv"][0]) == "script" and p["argv"][1] == "-qfec"
+    assert shlex.split(p["argv"][2]) == shlex.split(inner) and p["argv"][3] == "/dev/null"
+    assert p["env"]["SHELL"] == "/bin/bash" and p["env"]["TERM"] == "dumb"
+
+
+def test_lumiverse_without_script_falls_back_to_no_runner(monkeypatch):
+    monkeypatch.setattr(apps.shutil, "which", lambda _name: None)
     apps._save_learned({"lumiverse": {"argv": ["/usr/bin/bash", "./start.sh"], "cwd": "/x", "env": {}}})
-    assert apps.plan(Service("Lumiverse", 7860, ["lumiverse"]))["argv"][-1] == "--no-runner"
+    argv = apps.plan(Service("Lumiverse", 7860, ["lumiverse"]))["argv"]
+    assert argv == ["/usr/bin/bash", "./start.sh", "--no-runner"]
 
 
 def test_own_systemd_service_wins_over_learned(isolated, monkeypatch):

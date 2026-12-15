@@ -21,6 +21,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import socket
 import time
 from pathlib import Path
@@ -85,6 +86,7 @@ ENV_SKIP_PREFIXES = (
     "MANAGERPID",
     "SYSTEMD_EXEC_PID",
     "NOTIFY_SOCKET",
+    "MEMORY_PRESSURE_",  # points at the launching service's own cgroup
     "LISTEN_",
     "KDE_SESSION",
     "SESSION_MANAGER",
@@ -307,10 +309,31 @@ def _find_comfy(svc: Service) -> dict | None:
     return None
 
 
+def _runs_start_sh(argv: list[str]) -> bool:
+    return any(re.search(r"(^|[\s/])start\.sh(\s|$)", a) for a in argv)
+
+
+def _lumiverse_launch(argv: list[str]) -> tuple[list[str], dict[str, str]]:
+    """Run Lumiverse's start.sh with its runner, in a pseudo-terminal.
+
+    start.sh only starts the runner when it has a terminal, and without the runner Lumiverse's
+    own Update / Restart / Branch buttons fail with "Runner IPC not available". `script` gives
+    it a terminal under systemd while the output still goes to the journal. Returns the
+    command and extra environment. Without `script`, falls back to plain --no-runner mode."""
+    argv = [a for a in argv if a != "--no-runner"]
+    argv = [re.sub(r"\s+--no-runner\b", "", a) for a in argv]
+    script = shutil.which("script")
+    if not script:
+        return [*argv, "--no-runner"], {}
+    # SHELL: `script -c` runs the command with $SHELL. TERM=dumb: no colour codes in the journal.
+    return [script, "-qfec", shlex.join(argv), "/dev/null"], {"SHELL": "/bin/bash", "TERM": "dumb"}
+
+
 def _find_lumiverse(_svc: Service) -> dict | None:
     for d in _dirs("Lumiverse"):
         if (d / "start.sh").exists() and (d / "package.json").exists():
-            return {"argv": ["bash", "./start.sh", "--no-runner"], "cwd": str(d)}
+            argv, env = _lumiverse_launch(["bash", "./start.sh"])
+            return {"argv": argv, "cwd": str(d), "env": env}
     return None
 
 
@@ -443,13 +466,15 @@ def plan(svc: Service, learned: dict | None = None, unit: str | None | bool = Fa
         rec = None  # opened Kobold's setup window: that can't be clicked from a phone
     if rec and rec.get("argv"):
         argv = list(rec["argv"])
-        if kind == "lumiverse" and any(a.endswith("start.sh") for a in argv) and "--no-runner" not in argv:
-            argv.append("--no-runner")  # the runner's screen needs a real terminal
+        env = dict(rec.get("env") or {})
+        if kind == "lumiverse" and _runs_start_sh(argv) and _base(argv[0]) != "script":
+            argv, extra = _lumiverse_launch(argv)
+            env.update(extra)
         return {
             "source": "learned",
             "argv": argv,
             "cwd": rec.get("cwd") or str(HOME),
-            "env": rec.get("env") or {},
+            "env": env,
             "shown": shlex.join(argv),
         }
     finder = _finder(svc)
