@@ -69,6 +69,16 @@ class ComfyCancelReq(BaseModel):
     prompt_id: str = Field(max_length=100)
 
 
+class ClaudeGenReq(BaseModel):
+    idea: str = Field(min_length=1, max_length=4000)
+    workflow: str = Field(default="", max_length=200)
+    generate: bool = True
+
+
+class ClaudeCancelReq(BaseModel):
+    id: str = Field(pattern=r"^[a-f0-9]{1,40}$")
+
+
 class AppReq(BaseModel):
     app: str = Field(max_length=64, pattern=r"^[a-z0-9-]+$")
 
@@ -321,6 +331,30 @@ def create_app(
     @app.post("/api/pcs/{pc_id}/comfy/cancel")
     async def comfy_cancel(pc_id: str, req: ComfyCancelReq):
         return reply(await call(get_pc(pc_id), "POST", "/comfy/cancel", req.model_dump()))
+
+    # ---- ComfyUI: Claude mode (Claude Code on the PC writes the prompt / builds the workflow) ----
+    @app.post("/api/pcs/{pc_id}/comfy/claude")
+    async def comfy_claude(pc_id: str, req: ClaudeGenReq):
+        pc = get_pc(pc_id)
+        code, data = await call(pc, "POST", "/comfy/claude", req.model_dump())
+        if code in (404, 405):  # agent from before Claude mode
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "message": f"{pc.name}'s agent is out of date. Re-run the install line on {pc.name} "
+                    "to get Claude mode.",
+                },
+                status_code=502,
+            )
+        return reply((code, data))
+
+    @app.get("/api/pcs/{pc_id}/comfy/claude/{job_id}")
+    async def comfy_claude_job(pc_id: str, job_id: str):
+        return reply(await call(get_pc(pc_id), "GET", f"/comfy/claude/{quote(job_id, safe='')}"))
+
+    @app.post("/api/pcs/{pc_id}/comfy/claude/cancel")
+    async def comfy_claude_cancel(pc_id: str, req: ClaudeCancelReq):
+        return reply(await call(get_pc(pc_id), "POST", "/comfy/claude/cancel", req.model_dump()))
 
     @app.get("/api/pcs/{pc_id}/comfy/image")
     async def comfy_image(pc_id: str, filename: str, subfolder: str = "", type: str = "output", download: bool = False):

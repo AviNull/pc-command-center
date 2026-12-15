@@ -18,6 +18,9 @@ rc_folders = []
 # Leave blank to find 'claude' automatically.
 claude_path = ""
 
+# Model the Generate card's Claude mode uses: "sonnet", "opus", "haiku"… Blank = Claude Code's default.
+claude_model = ""
+
 # Generate images from the phone with this PC's ComfyUI.
 comfy_url = "http://127.0.0.1:8188"
 # Drop workflows saved with ComfyUI's "Export (API)" in these folders.

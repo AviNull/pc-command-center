@@ -1,6 +1,6 @@
 # Generate images from your phone (ComfyUI)
 
-The control page has a **🎨 Generate** card. You type a prompt, tap Generate, watch the progress bar, and the finished picture shows up on your phone with a **Save image** button. It runs on Redline by default; pick Vector from the menu at the top of the card if you want.
+The control page has a **🎨 Generate** card. It has two modes: **Manual** (below) and **🤖 Claude** (see "Claude mode"). In Manual you type a prompt, tap Generate, watch the progress bar, and the finished picture shows up on your phone with a **Save image** button. It runs on Redline by default; pick Vector from the menu at the top of the card if you want.
 
 It uses your own ComfyUI workflows. You save each one once as a template.
 
@@ -25,6 +25,21 @@ Use **Export (API)**, not the normal **Save** or **Export**. A normal save shows
 
 The page fills in your prompt, negative prompt, size and seed automatically. Everything else (model, steps, LoRAs, sampler) stays exactly as it was in the workflow. To change those, change the workflow in ComfyUI and export it again over the old file.
 
+## 🤖 Claude mode
+
+Tap **🤖 Claude** at the top of the card. Type what you want in plain words and tap **Ask Claude**. Claude Code runs on the PC, looks at what's actually installed there (checkpoints, LoRAs, custom nodes and your saved workflows), picks a workflow, writes the prompt and negative prompt in the style that model likes, picks a size, and starts the picture. It usually takes 15 to 60 seconds before ComfyUI starts.
+
+- **Workflow menu:** "Claude picks the best one" (default), "Build a new workflow", or one of yours.
+- **New workflows:** ask for one ("make me a workflow with my anime LoRA and a hires fix"), or pick "Build a new workflow". Claude builds it, the PC checks every node, model and setting against ComfyUI, and Claude fixes anything wrong. It's saved in `ComfyUI Phone Workflows` as **Claude - <name>**, so it's in Manual mode too. Open it in ComfyUI on the PC if you want to see or tweak it.
+- **Generate right away:** on by default. Untick it to read Claude's prompt first, then tap **Generate this**.
+- **Edit in Manual** copies Claude's workflow, prompt and size into Manual mode so you can tweak and re-run.
+- It uses your normal Claude login on the PC (the same one `claude rc` uses), so no API key and no extra bill. It counts toward your Claude plan's usage.
+- ComfyUI has to be running on that PC (Claude needs to ask it what's installed).
+
+If it says Claude **isn't signed in**: open Konsole on that PC, run `claude`, log in, close it, and try again.
+
+Optional: to choose the model Claude mode uses, add `claude_model = "sonnet"` (or `"opus"`, `"haiku"`) to `~/.config/pc-agent/config.toml`, then `systemctl --user restart pc-agent`.
+
 ## Tips
 
 - **Seed:** leave it blank for a new picture every time. After a picture you like, tap **Keep this seed**, then tweak the prompt to get variations of it.
@@ -42,6 +57,8 @@ The page fills in your prompt, negative prompt, size and seed automatically. Eve
 | "No workflows yet" | Put an Export (API) file in `~/ComfyUI Phone Workflows`, then tap ↻. |
 | "This is a normal save" | Re-export with **File › Export (API)**. |
 | "Couldn't find the prompt box" | The workflow uses an unusual text node. It still runs, but with the prompt saved inside it. Tell Claude which nodes it uses. |
+| Claude mode: "isn't signed in" | In Konsole on that PC run `claude` once and log in. |
+| Claude mode: "still had problems after trying to fix them" | Try again, or describe it differently. Picking one of your own workflows always works. |
 | ComfyUI refused the workflow (e.g. a model "not in list") | The workflow points at a model that isn't on that PC. Export it again from the PC you're generating on. |
 
 ## Settings (optional)

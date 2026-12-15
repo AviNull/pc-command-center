@@ -84,6 +84,14 @@ class FakeAgents:
                 return httpx.Response(200, json={"ok": True, "prompt_id": "p1", "seed": body.get("seed") or 9})
             case "GET", "/comfy/jobs/p1":
                 return httpx.Response(200, json={"state": "done", "images": [{"filename": "a.png"}]})
+            case "POST", "/comfy/claude":
+                if body["idea"] == "old agent":
+                    return httpx.Response(404, json={"detail": "Not Found"})
+                return httpx.Response(200, json={"ok": True, "id": "abc123", "message": "Claude is on it."})
+            case "GET", "/comfy/claude/abc123":
+                return httpx.Response(200, json={"id": "abc123", "state": "working", "step": "Thinking…"})
+            case "POST", "/comfy/claude/cancel":
+                return httpx.Response(200, json={"ok": True, "message": "Cancelled."})
             case "POST", "/comfy/cancel":
                 return httpx.Response(200, json={"ok": True, "message": "Cancelled."})
             case "POST", "/apps/start":
@@ -254,6 +262,23 @@ def test_comfy_flow(setup):
     assert json.loads(fake.calls[-1].content)["prompt"] == "fox"
     assert c.get("/api/pcs/redline/comfy/jobs/p1").json()["state"] == "done"
     assert c.post("/api/pcs/redline/comfy/cancel", json={"prompt_id": "p1"}).json()["ok"]
+
+
+def test_claude_mode_proxy(setup):
+    c, fake = setup
+    r = c.post("/api/pcs/redline/comfy/claude", json={"idea": "a fox", "workflow": "", "generate": True}).json()
+    assert r["id"] == "abc123"
+    assert json.loads(fake.calls[-1].content) == {"idea": "a fox", "workflow": "", "generate": True}
+    assert c.get("/api/pcs/redline/comfy/claude/abc123").json()["state"] == "working"
+    assert c.post("/api/pcs/redline/comfy/claude/cancel", json={"id": "abc123"}).json()["ok"]
+    assert c.post("/api/pcs/redline/comfy/claude/cancel", json={"id": "../x"}).status_code == 422
+    assert c.post("/api/pcs/redline/comfy/claude", json={"idea": ""}).status_code == 422
+
+
+def test_claude_mode_old_agent(setup):
+    c, _ = setup
+    r = c.post("/api/pcs/redline/comfy/claude", json={"idea": "old agent"})
+    assert r.status_code == 502 and "out of date" in r.json()["message"]
 
 
 def test_comfy_errors(setup):

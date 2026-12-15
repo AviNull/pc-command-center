@@ -147,3 +147,14 @@ details.inner { margin-top: 4px; }
 .drive-warn { border-radius: 12px; padding: 10px 12px; margin: 8px 0; font-weight: 600;
   background: #3a2f12; border: 1px solid #6b5520; color: #ffe7a8; }
 .drive-warn.critical { background: #3a1e22; border-color: #6b2b33; color: #ffd5d5; }
+
+/* Generate card: Manual / Claude switch */
+.seg { display: flex; gap: 0; margin: 4px 0 10px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.seg-btn { flex: 1; appearance: none; border: 0; background: var(--card2); color: var(--muted); font: inherit;
+  min-height: 46px; font-weight: 600; }
+.seg-btn.on { background: #23324d; color: var(--text); }
+.check { display: flex; align-items: center; gap: 10px; margin: 10px 0; min-height: 44px; }
+.check input { width: 22px; height: 22px; }
+.claude-line { margin: 8px 0; }
+.pre { white-space: pre-wrap; word-break: break-word; }
+.good-text { color: var(--ok); }
