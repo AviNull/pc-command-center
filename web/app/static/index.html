@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f1115">
+  <meta name="theme-color" content="#0e1014">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="PCs">
@@ -11,6 +11,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <link rel="preload" href="/static/plex.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -20,7 +21,11 @@
   </header>
   <div id="netbar" class="netbar" role="alert" hidden></div>
   <div id="problems"></div>
+  <div id="tiles" class="tiles"></div>
+  <div id="genlink" class="genlink" hidden></div>
+  <div id="switch" class="seg switch" role="group" aria-label="Show details for" hidden></div>
   <main id="pcs"><p class="muted center">Loading…</p></main>
+  <div id="gen"></div>
 
   <dialog id="confirm">
     <form method="dialog">
