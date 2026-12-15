@@ -143,7 +143,8 @@ def analyze(graph: dict) -> dict:
             continue
         inputs = node.get("inputs") or {}
         is_sampler = ("positive" in inputs or "guider" in inputs) and (
-            any(k in inputs for k in SEED_KEYS) or "noise" in inputs or "latent_image" in inputs)
+            any(k in inputs for k in SEED_KEYS) or "noise" in inputs or "latent_image" in inputs
+        )
         if is_sampler:
             samplers.append((nid, node))
     # Several samplers (e.g. a hires-fix pass): the first one in the file is the main one.
@@ -228,21 +229,35 @@ class Workflows:
                 items.append({**item, "ok": False, "problem": f"Can't read this file ({e.__class__.__name__})."})
                 continue
             if is_ui_format(graph):
-                items.append({**item, "ok": False, "problem":
-                              "This is a normal save. In ComfyUI use File > Export (API) instead."})
+                items.append(
+                    {
+                        **item,
+                        "ok": False,
+                        "problem": "This is a normal save. In ComfyUI use File > Export (API) instead.",
+                    }
+                )
                 continue
             if not isinstance(graph, dict):
                 items.append({**item, "ok": False, "problem": "This doesn't look like a ComfyUI workflow."})
                 continue
             a = analyze(graph)
-            items.append({
-                **item, "ok": True,
-                "problem": None if a["prompt"] else "Couldn't find the prompt box; the prompt you type will be ignored.",
-                "has_prompt": bool(a["prompt"]), "has_negative": bool(a["negative"]),
-                "has_size": a["size"] is not None, "has_seed": bool(a["seed"]),
-                "prompt": a["default_prompt"], "negative": a["default_negative"],
-                "width": a["default_width"], "height": a["default_height"],
-            })
+            items.append(
+                {
+                    **item,
+                    "ok": True,
+                    "problem": None
+                    if a["prompt"]
+                    else "Couldn't find the prompt box; the prompt you type will be ignored.",
+                    "has_prompt": bool(a["prompt"]),
+                    "has_negative": bool(a["negative"]),
+                    "has_size": a["size"] is not None,
+                    "has_seed": bool(a["seed"]),
+                    "prompt": a["default_prompt"],
+                    "negative": a["default_negative"],
+                    "width": a["default_width"],
+                    "height": a["default_height"],
+                }
+            )
         return items
 
     def load(self, name: str) -> dict:
@@ -260,8 +275,9 @@ class Workflows:
         return graph
 
 
-def fill(graph: dict, prompt: str | None, negative: str | None,
-         width: int | None, height: int | None, seed: int | None) -> tuple[dict, int | None]:
+def fill(
+    graph: dict, prompt: str | None, negative: str | None, width: int | None, height: int | None, seed: int | None
+) -> tuple[dict, int | None]:
     """Return a copy of the workflow with the phone's values put in, and the seed used."""
     g = copy.deepcopy(graph)
     a = analyze(g)
@@ -304,8 +320,7 @@ class Job:
 
 
 class Comfy:
-    def __init__(self, url: str, folders: list[str], client: httpx.Client | None = None,
-                 ws_factory=None):
+    def __init__(self, url: str, folders: list[str], client: httpx.Client | None = None, ws_factory=None):
         self.url = url.rstrip("/")
         self.workflows = Workflows(folders)
         self.http = client or httpx.Client(timeout=TIMEOUT)
@@ -339,13 +354,23 @@ class Comfy:
             return False
 
     def info(self) -> dict:
-        return {"online": self.online(), "url": self.url,
-                "folders": [str(f) for f in self.workflows.folders],
-                "workflows": self.workflows.list()}
+        return {
+            "online": self.online(),
+            "url": self.url,
+            "folders": [str(f) for f in self.workflows.folders],
+            "workflows": self.workflows.list(),
+        }
 
     # --- generate
-    def generate(self, workflow: str, prompt: str | None, negative: str | None,
-                 width: int | None, height: int | None, seed: int | None) -> dict:
+    def generate(
+        self,
+        workflow: str,
+        prompt: str | None,
+        negative: str | None,
+        width: int | None,
+        height: int | None,
+        seed: int | None,
+    ) -> dict:
         graph = self.workflows.load(workflow)
         filled, used = fill(graph, prompt, negative, clean_size(width), clean_size(height), seed)
         self._ensure_ws()
@@ -375,8 +400,11 @@ class Comfy:
                 return {**base, "state": "error", "message": _history_error(status)}
             images = _images(entry.get("outputs") or {})
             if not images:
-                return {**base, "state": "error",
-                        "message": "Finished, but the workflow made no image. Does it have a Save Image node?"}
+                return {
+                    **base,
+                    "state": "error",
+                    "message": "Finished, but the workflow made no image. Does it have a Save Image node?",
+                }
             return {**base, "state": "done", "images": images}
 
         queue = self._get("/queue")
@@ -393,8 +421,11 @@ class Comfy:
         # Not in history or queue: ComfyUI may be writing history right now, or the job was lost.
         if job and time.time() - job.started < 10:
             return {**base, "state": "queued", "ahead": 0}
-        return {**base, "state": "lost",
-                "message": "ComfyUI doesn't know this job anymore (it may have restarted or been cancelled)."}
+        return {
+            **base,
+            "state": "lost",
+            "message": "ComfyUI doesn't know this job anymore (it may have restarted or been cancelled).",
+        }
 
     def cancel(self, prompt_id: str) -> dict:
         self._post("/queue", {"delete": [prompt_id]})
@@ -402,8 +433,14 @@ class Comfy:
         return {"ok": True, "message": "Cancelled."}
 
     def image(self, filename: str, subfolder: str, kind: str) -> tuple[bytes, str]:
-        if kind not in ("output", "temp") or "/" in filename or "\\" in filename or ".." in filename \
-                or ".." in subfolder.split("/") or subfolder.startswith("/"):
+        if (
+            kind not in ("output", "temp")
+            or "/" in filename
+            or "\\" in filename
+            or ".." in filename
+            or ".." in subfolder.split("/")
+            or subfolder.startswith("/")
+        ):
             raise ComfyError("Bad image name.")
         q = urlencode({"filename": filename, "subfolder": subfolder, "type": kind})
         try:
@@ -489,7 +526,11 @@ def _images(outputs: dict) -> list[dict]:
         for img in (out or {}).get("images", []) or []:
             if not isinstance(img, dict) or "filename" not in img:
                 continue
-            item = {"filename": img["filename"], "subfolder": img.get("subfolder", ""), "type": img.get("type", "output")}
+            item = {
+                "filename": img["filename"],
+                "subfolder": img.get("subfolder", ""),
+                "type": img.get("type", "output"),
+            }
             (saved if item["type"] == "output" else temp).append(item)
     return saved or temp
 

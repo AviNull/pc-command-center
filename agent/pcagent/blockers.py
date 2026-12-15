@@ -151,8 +151,14 @@ def summarize(items: list[dict], kde_screen_flag: bool | None) -> tuple[bool, st
 def get_blockers() -> dict:
     errors = []
     logind_rows, err = busctl_json(
-        ["--system", "call", "org.freedesktop.login1", "/org/freedesktop/login1",
-         "org.freedesktop.login1.Manager", "ListInhibitors"]
+        [
+            "--system",
+            "call",
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "ListInhibitors",
+        ]
     )
     items = parse_logind(logind_rows[0]) if logind_rows else []
     if err:
@@ -187,16 +193,48 @@ def get_blockers() -> dict:
 
 # Parts of the desktop or system. Closing these would break the session.
 _PROTECTED = {
-    "systemd", "init", "dbus-daemon", "dbus-broker", "dbus-broker-launch", "sddm", "login",
-    "plasmashell", "kwin_wayland", "kwin_wayland_wrapper", "kwin_x11", "ksmserver", "kded5", "kded6",
-    "startplasma-wayland", "startplasma-x11", "plasma_session", "xwayland", "kscreen_backend_launcher",
-    "org_kde_powerdevil", "powerdevil", "polkit-kde-authentication-agent-1",
-    "xdg-desktop-portal", "xdg-desktop-portal-kde", "xdg-desktop-portal-gtk",
-    "pipewire", "pipewire-pulse", "wireplumber", "pulseaudio", "networkmanager", "upowerd",
+    "systemd",
+    "init",
+    "dbus-daemon",
+    "dbus-broker",
+    "dbus-broker-launch",
+    "sddm",
+    "login",
+    "plasmashell",
+    "kwin_wayland",
+    "kwin_wayland_wrapper",
+    "kwin_x11",
+    "ksmserver",
+    "kded5",
+    "kded6",
+    "startplasma-wayland",
+    "startplasma-x11",
+    "plasma_session",
+    "xwayland",
+    "kscreen_backend_launcher",
+    "org_kde_powerdevil",
+    "powerdevil",
+    "polkit-kde-authentication-agent-1",
+    "xdg-desktop-portal",
+    "xdg-desktop-portal-kde",
+    "xdg-desktop-portal-gtk",
+    "pipewire",
+    "pipewire-pulse",
+    "wireplumber",
+    "pulseaudio",
+    "networkmanager",
+    "upowerd",
 }
 # KDE relays other apps' requests under its own name.
-_RELAYS = {"org_kde_powerdevil", "powerdevil", "plasmashell", "xdg-desktop-portal", "xdg-desktop-portal-kde",
-           "ksmserver", "kwin_wayland"}
+_RELAYS = {
+    "org_kde_powerdevil",
+    "powerdevil",
+    "plasmashell",
+    "xdg-desktop-portal",
+    "xdg-desktop-portal-kde",
+    "ksmserver",
+    "kwin_wayland",
+}
 
 GRACE_SECONDS = 8
 
@@ -329,6 +367,7 @@ def resolve(item: dict) -> tuple[list[psutil.Process], str]:
 
 # ---- media players (MPRIS): pausing a video usually ends a browser's hold ----
 
+
 def _dbus(args: list[str]):
     data, _ = busctl_json(["--user", *args])
     return data
@@ -337,14 +376,23 @@ def _dbus(args: list[str]):
 def playing_players() -> list[dict]:
     names = _dbus(["call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames"])
     out = []
-    for name in (names[0] if names else []):
+    for name in names[0] if names else []:
         if not str(name).startswith("org.mpris.MediaPlayer2."):
             continue
         st = _dbus(["get-property", name, "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", "PlaybackStatus"])
         if st != "Playing":
             continue
-        pid = _dbus(["call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                     "GetConnectionUnixProcessID", "s", name])
+        pid = _dbus(
+            [
+                "call",
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "GetConnectionUnixProcessID",
+                "s",
+                name,
+            ]
+        )
         chain: set[int] = set()
         if pid:
             try:

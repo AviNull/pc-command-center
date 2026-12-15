@@ -2,14 +2,17 @@ import json
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
-
 from app import config
 from app.main import create_app
+from fastapi.testclient import TestClient
 
 ENV = {
-    "PC1_NAME": "Redline", "PC1_URL": "http://100.1.1.1:8765", "PC1_TOKEN": "tok-red",
-    "PC2_NAME": "Vector", "PC2_URL": "100.2.2.2:8765", "PC2_TOKEN": "tok-vec",
+    "PC1_NAME": "Redline",
+    "PC1_URL": "http://100.1.1.1:8765",
+    "PC1_TOKEN": "tok-red",
+    "PC2_NAME": "Vector",
+    "PC2_URL": "100.2.2.2:8765",
+    "PC2_TOKEN": "tok-vec",
 }
 
 
@@ -35,12 +38,22 @@ class FakeAgents:
             case "GET", "/ping":
                 return httpx.Response(200, json={"ok": True, "hostname": "redline", "version": "0.1.0"})
             case "GET", "/status":
-                return httpx.Response(200, json={"uptime_seconds": 3600, "temps": {"cpu_c": 50},
-                                                 "services": [{"name": "ComfyUI", "running": True}]})
+                return httpx.Response(
+                    200,
+                    json={
+                        "uptime_seconds": 3600,
+                        "temps": {"cpu_c": 50},
+                        "services": [{"name": "ComfyUI", "running": True}],
+                    },
+                )
             case "POST", "/display":
-                return httpx.Response(200, json={"ok": True, "state": body["state"], "message": "Screens are going dark."})
+                return httpx.Response(
+                    200, json={"ok": True, "state": body["state"], "message": "Screens are going dark."}
+                )
             case "GET", "/blockers":
-                return httpx.Response(200, json={"screen_off_blocked": False, "summary": "Nothing.", "items": [], "errors": []})
+                return httpx.Response(
+                    200, json={"screen_off_blocked": False, "summary": "Nothing.", "items": [], "errors": []}
+                )
             case "POST", "/power":
                 return httpx.Response(200, json={"ok": body["confirm"], "message": "Restarting."})
             case "GET", "/rc/folders":
@@ -48,11 +61,23 @@ class FakeAgents:
             case "GET", "/rc/sessions":
                 return httpx.Response(200, json={"sessions": []})
             case "POST", "/rc/start":
-                return httpx.Response(200, json={"ok": True, "message": "Ready.",
-                                                 "session": {"id": "rc-app-1", "url": "https://claude.ai/code/x"}})
+                return httpx.Response(
+                    200,
+                    json={
+                        "ok": True,
+                        "message": "Ready.",
+                        "session": {"id": "rc-app-1", "url": "https://claude.ai/code/x"},
+                    },
+                )
             case "GET", "/comfy/workflows":
-                return httpx.Response(200, json={"online": True, "folders": ["/home/j/ComfyUI Phone Workflows"],
-                                                 "workflows": [{"name": "Basic", "ok": True}]})
+                return httpx.Response(
+                    200,
+                    json={
+                        "online": True,
+                        "folders": ["/home/j/ComfyUI Phone Workflows"],
+                        "workflows": [{"name": "Basic", "ok": True}],
+                    },
+                )
             case "POST", "/comfy/generate":
                 if body["workflow"] == "missing":
                     return httpx.Response(400, json={"detail": "No workflow called 'missing'."})
@@ -68,8 +93,15 @@ class FakeAgents:
             case "POST", "/display/timer":
                 if body.get("cancel"):
                     return httpx.Response(200, json={"ok": True, "message": "Timer cancelled.", "active": False})
-                return httpx.Response(200, json={"ok": True, "message": "Screens will turn off in 10 minutes.",
-                                                 "active": True, "seconds_left": int(body["minutes"] * 60)})
+                return httpx.Response(
+                    200,
+                    json={
+                        "ok": True,
+                        "message": "Screens will turn off in 10 minutes.",
+                        "active": True,
+                        "seconds_left": int(body["minutes"] * 60),
+                    },
+                )
             case "POST", "/blockers/act":
                 return httpx.Response(200, json={"ok": True, "message": f"{body['action']}d {body['key']}"})
             case "POST", "/rc/stop":
@@ -109,8 +141,10 @@ def test_config_parsing():
 def test_pc_list_has_no_tokens(setup):
     c, _ = setup
     r = c.get("/api/pcs")
-    assert r.json()["pcs"] == [{"id": "redline", "name": "Redline", "can_wake": False},
-                               {"id": "vector", "name": "Vector", "can_wake": False}]
+    assert r.json()["pcs"] == [
+        {"id": "redline", "name": "Redline", "can_wake": False},
+        {"id": "vector", "name": "Vector", "can_wake": False},
+    ]
     assert "tok-" not in r.text
 
 
@@ -179,10 +213,19 @@ def test_page_served(setup):
     assert c.get("/static/app.js").status_code == 200
 
 
-@pytest.mark.parametrize("ip,allowed", [
-    ("100.101.102.103", True), ("127.0.0.1", True), ("fd7a:115c:a1e0::1", True), ("::ffff:100.64.0.5", True),
-    ("192.168.1.20", False), ("10.0.0.5", False), ("8.8.8.8", False), (None, False),
-])
+@pytest.mark.parametrize(
+    "ip,allowed",
+    [
+        ("100.101.102.103", True),
+        ("127.0.0.1", True),
+        ("fd7a:115c:a1e0::1", True),
+        ("::ffff:100.64.0.5", True),
+        ("192.168.1.20", False),
+        ("10.0.0.5", False),
+        ("8.8.8.8", False),
+        (None, False),
+    ],
+)
 def test_tailscale_only(ip, allowed):
     assert config.client_allowed(ip, allow_any=False) is allowed
     assert config.client_allowed("192.168.1.20", allow_any=True)
@@ -232,17 +275,25 @@ def test_comfy_image_passthrough(setup):
 
 # ---- wake-on-LAN ----
 
+
 def test_magic_packet():
     from app import wol
+
     p = wol.magic_packet("aa:bb:cc:dd:ee:ff")
     assert len(p) == 102 and p[:6] == b"\xff" * 6 and p[6:12] == bytes.fromhex("aabbccddeeff")
     assert p[6:] == bytes.fromhex("aabbccddeeff") * 16
 
 
-@pytest.mark.parametrize("raw,want", [
-    ("AA-BB-CC-DD-EE-FF", "aa:bb:cc:dd:ee:ff"), ("aabbccddeeff", "aa:bb:cc:dd:ee:ff"),
-    (" aa:bb:cc:dd:ee:ff ", "aa:bb:cc:dd:ee:ff"), ("aa:bb:cc", None), ("zz:bb:cc:dd:ee:ff", None),
-])
+@pytest.mark.parametrize(
+    "raw,want",
+    [
+        ("AA-BB-CC-DD-EE-FF", "aa:bb:cc:dd:ee:ff"),
+        ("aabbccddeeff", "aa:bb:cc:dd:ee:ff"),
+        (" aa:bb:cc:dd:ee:ff ", "aa:bb:cc:dd:ee:ff"),
+        ("aa:bb:cc", None),
+        ("zz:bb:cc:dd:ee:ff", None),
+    ],
+)
 def test_parse_mac(raw, want):
     assert config.parse_mac(raw) == want
 
@@ -273,6 +324,7 @@ def test_wake_sends_packet_without_agent():
 def test_wake_send_error_is_plain():
     def broken(mac, bcast):
         raise OSError("Network is unreachable")
+
     app = create_app(config.load(WOL_ENV), transport=httpx.MockTransport(FakeAgents()), wol_send=broken)
     with TestClient(app) as c:
         r = c.post("/api/pcs/redline/wake", json={})
@@ -282,6 +334,7 @@ def test_wake_send_error_is_plain():
 def test_wake_real_socket_loopback():
     """The real sender works end to end (sent to the loopback broadcast-ish address)."""
     from app import wol
+
     assert "127.255.255.255" in wol.send("aa:bb:cc:dd:ee:ff", "127.255.255.255")
 
 
@@ -315,7 +368,12 @@ def test_blocker_act_passes_key_only(setup):
 def test_old_agent_gets_update_hint(setup, monkeypatch):
     c, fake = setup
     orig = fake.__call__
-    monkeypatch.setattr(FakeAgents, "__call__", lambda self, req: httpx.Response(404, json={"detail": "Not Found"})
-                        if req.url.path.endswith("/display/timer") else orig(req))
+    monkeypatch.setattr(
+        FakeAgents,
+        "__call__",
+        lambda self, req: (
+            httpx.Response(404, json={"detail": "Not Found"}) if req.url.path.endswith("/display/timer") else orig(req)
+        ),
+    )
     r = c.post("/api/pcs/redline/display/timer", json={"minutes": 5})
     assert r.status_code == 502 and "out of date" in r.json()["message"]

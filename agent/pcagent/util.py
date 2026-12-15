@@ -30,9 +30,7 @@ def session_env() -> dict[str, str]:
     env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={runtime}/bus")
     wl = env.get("WAYLAND_DISPLAY")
     if not wl or not os.path.exists(os.path.join(runtime, wl)):
-        sockets = sorted(
-            p for p in glob.glob(os.path.join(runtime, "wayland-*")) if not p.endswith(".lock")
-        )
+        sockets = sorted(p for p in glob.glob(os.path.join(runtime, "wayland-*")) if not p.endswith(".lock"))
         if sockets:
             env["WAYLAND_DISPLAY"] = os.path.basename(sockets[0])
         else:  # no desktop session running (e.g. sitting at the login screen)
@@ -46,9 +44,7 @@ def run(cmd: list[str], timeout: float = 10, env: dict[str, str] | None = None) 
     if shutil.which(cmd[0]) is None and not os.path.isabs(cmd[0]):
         return CmdResult(False, 127, "", f"'{cmd[0]}' is not installed")
     try:
-        p = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout, env=env or session_env()
-        )
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env or session_env())
         return CmdResult(p.returncode == 0, p.returncode, p.stdout, p.stderr)
     except subprocess.TimeoutExpired:
         return CmdResult(False, 124, "", f"'{cmd[0]}' timed out after {timeout}s")

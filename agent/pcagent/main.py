@@ -23,23 +23,29 @@ log = logging.getLogger("pcagent")
 class DisplayReq(BaseModel):
     state: Literal["on", "off"]
 
+
 class TimerReq(BaseModel):
     minutes: float | None = Field(default=None, gt=0, le=display.MAX_TIMER_MIN)
     cancel: bool = False
+
 
 class BlockerActReq(BaseModel):
     key: str = Field(max_length=1000)
     action: Literal["close", "pause"]
 
+
 class PowerReq(BaseModel):
     action: Literal["reboot", "shutdown"]
     confirm: bool = False
 
+
 class RcStartReq(BaseModel):
     folder: str
 
+
 class RcStopReq(BaseModel):
     session: str
+
 
 class ComfyGenerateReq(BaseModel):
     workflow: str
@@ -49,12 +55,13 @@ class ComfyGenerateReq(BaseModel):
     height: int | None = Field(default=None, ge=64, le=4096)
     seed: int | None = Field(default=None, ge=0, le=comfy.MAX_SEED)
 
+
 class ComfyCancelReq(BaseModel):
     prompt_id: str
 
+
 class AppReq(BaseModel):
     app: str = Field(max_length=64)
-
 
 
 def create_app(cfg: config.Config, comfy_client: comfy.Comfy | None = None) -> FastAPI:
@@ -151,8 +158,9 @@ def create_app(cfg: config.Config, comfy_client: comfy.Comfy | None = None) -> F
 
     @app.post("/api/v1/comfy/generate", dependencies=[Depends(auth)])
     async def comfy_generate(req: ComfyGenerateReq):
-        return await run_in_threadpool(cui.generate, req.workflow, req.prompt, req.negative,
-                                       req.width, req.height, req.seed)
+        return await run_in_threadpool(
+            cui.generate, req.workflow, req.prompt, req.negative, req.width, req.height, req.seed
+        )
 
     @app.get("/api/v1/comfy/jobs/{prompt_id}", dependencies=[Depends(auth)])
     async def comfy_job(prompt_id: str):
@@ -194,6 +202,7 @@ def resolve_bind(bind: str) -> str:
 def watch_apps(cfg: config.Config, every: float = 60) -> None:
     """Look for running apps once a minute so the agent learns how you start them,
     even when the phone page isn't open."""
+
     def loop():
         while True:
             try:
@@ -201,6 +210,7 @@ def watch_apps(cfg: config.Config, every: float = 60) -> None:
             except Exception:
                 log.exception("app check failed")
             time.sleep(every)
+
     threading.Thread(target=loop, name="app-watch", daemon=True).start()
 
 

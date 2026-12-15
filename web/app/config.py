@@ -1,16 +1,16 @@
 """Settings come from environment variables (entered in ZimaOS), never from the repo.
 
-    PC1_NAME=Redline   PC1_URL=http://100.x.y.z:8765   PC1_TOKEN=...
-    PC2_NAME=Vector    PC2_URL=http://100.a.b.c:8765   PC2_TOKEN=...
-    (up to PC9_*)
+PC1_NAME=Redline   PC1_URL=http://100.x.y.z:8765   PC1_TOKEN=...
+PC2_NAME=Vector    PC2_URL=http://100.a.b.c:8765   PC2_TOKEN=...
+(up to PC9_*)
 
-    PC1_MAC=aa:bb:cc:dd:ee:ff   optional: adds a Wake button (wake-on-LAN, wired PCs only)
-    PC1_WOL_BROADCAST=192.168.0.255  optional: extra address to send the wake packet to
-                                     (it always goes to 255.255.255.255 too)
+PC1_MAC=aa:bb:cc:dd:ee:ff   optional: adds a Wake button (wake-on-LAN, wired PCs only)
+PC1_WOL_BROADCAST=192.168.0.255  optional: extra address to send the wake packet to
+                                 (it always goes to 255.255.255.255 too)
 
-    PORT=8780            port the page listens on
-    ALLOW_FROM=tailscale only answer Tailscale (100.64.0.0/10) and this box itself;
-                         set to "any" to also allow your home network
+PORT=8780            port the page listens on
+ALLOW_FROM=tailscale only answer Tailscale (100.64.0.0/10) and this box itself;
+                     set to "any" to also allow your home network
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ def parse_mac(raw: str) -> str | None:
     hexs = re.sub(r"[:\-. ]", "", raw.strip().lower())
     if not MAC_RE.match(hexs):
         return None
-    return ":".join(hexs[i:i + 2] for i in range(0, 12, 2))
+    return ":".join(hexs[i : i + 2] for i in range(0, 12, 2))
 
 
 def slug(name: str) -> str:
@@ -97,7 +97,9 @@ def load(env: dict[str, str] | None = None) -> Settings:
         if raw_mac:
             mac = parse_mac(raw_mac)
             if not mac:
-                s.problems.append(f"PC{n}_MAC ({name}) doesn't look like a MAC address (like aa:bb:cc:dd:ee:ff). Wake is off.")
+                s.problems.append(
+                    f"PC{n}_MAC ({name}) doesn't look like a MAC address (like aa:bb:cc:dd:ee:ff). Wake is off."
+                )
         raw_b = env.get(f"PC{n}_WOL_BROADCAST", "").strip()
         if raw_b:
             try:

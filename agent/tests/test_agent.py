@@ -2,7 +2,6 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-
 from pcagent import blockers, claude_rc, config, power
 from pcagent.main import create_app
 
@@ -112,8 +111,11 @@ def test_nothing_blocking():
 
 def test_config_load(tmp_path):
     p = tmp_path / "c.toml"
-    p.write_text((Path(__file__).parents[1] / "config.example.toml").read_text().replace(
-        "CHANGE-ME-to-a-long-random-string", "x" * 40))
+    p.write_text(
+        (Path(__file__).parents[1] / "config.example.toml")
+        .read_text()
+        .replace("CHANGE-ME-to-a-long-random-string", "x" * 40)
+    )
     cfg = config.load(p)
     assert cfg.port == 8765 and cfg.bind == "tailscale" and len(cfg.services) == 3
     assert cfg.rc_roots and cfg.rc_roots[0].endswith("Projects")  # not swallowed by [[services]]

@@ -3,7 +3,6 @@ import json
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-
 from pcagent import comfy, config
 from pcagent.main import create_app
 
@@ -12,9 +11,21 @@ AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
 # The default ComfyUI text-to-image workflow, as "Export (API)" writes it.
 BASIC = {
-    "3": {"class_type": "KSampler", "inputs": {"seed": 156680208700286, "steps": 20, "cfg": 8,
-          "sampler_name": "euler", "scheduler": "normal", "denoise": 1, "model": ["4", 0],
-          "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0]}},
+    "3": {
+        "class_type": "KSampler",
+        "inputs": {
+            "seed": 156680208700286,
+            "steps": 20,
+            "cfg": 8,
+            "sampler_name": "euler",
+            "scheduler": "normal",
+            "denoise": 1,
+            "model": ["4", 0],
+            "positive": ["6", 0],
+            "negative": ["7", 0],
+            "latent_image": ["5", 0],
+        },
+    },
     "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "v1-5.safetensors"}},
     "5": {"class_type": "EmptyLatentImage", "inputs": {"width": 512, "height": 512, "batch_size": 1}},
     "6": {"class_type": "CLIPTextEncode", "inputs": {"text": "beautiful scenery", "clip": ["4", 1]}},
@@ -28,8 +39,16 @@ FLUX = {
     "6": {"class_type": "CLIPTextEncode", "inputs": {"text": "a cat", "clip": ["11", 0]}},
     "8": {"class_type": "VAEDecode", "inputs": {"samples": ["13", 0], "vae": ["10", 0]}},
     "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "flux", "images": ["8", 0]}},
-    "13": {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["25", 0], "guider": ["22", 0],
-           "sampler": ["16", 0], "sigmas": ["17", 0], "latent_image": ["27", 0]}},
+    "13": {
+        "class_type": "SamplerCustomAdvanced",
+        "inputs": {
+            "noise": ["25", 0],
+            "guider": ["22", 0],
+            "sampler": ["16", 0],
+            "sigmas": ["17", 0],
+            "latent_image": ["27", 0],
+        },
+    },
     "22": {"class_type": "BasicGuider", "inputs": {"model": ["30", 0], "conditioning": ["26", 0]}},
     "25": {"class_type": "RandomNoise", "inputs": {"noise_seed": 42}},
     "26": {"class_type": "FluxGuidance", "inputs": {"guidance": 3.5, "conditioning": ["6", 0]}},
@@ -93,9 +112,18 @@ class FakeComfy:
             if path == "/prompt":
                 self.prompts.append(body)
                 if body["prompt"]["6"]["inputs"]["text"] == "BAD":
-                    return httpx.Response(400, json={"error": {"message": "Prompt outputs failed validation"},
-                                                     "node_errors": {"4": {"class_type": "CheckpointLoaderSimple",
-                                                     "errors": [{"details": "ckpt_name: 'x' not in list"}]}}})
+                    return httpx.Response(
+                        400,
+                        json={
+                            "error": {"message": "Prompt outputs failed validation"},
+                            "node_errors": {
+                                "4": {
+                                    "class_type": "CheckpointLoaderSimple",
+                                    "errors": [{"details": "ckpt_name: 'x' not in list"}],
+                                }
+                            },
+                        },
+                    )
                 return httpx.Response(200, json={"prompt_id": "p1", "number": 1, "node_errors": {}})
             return httpx.Response(200)
         if path == "/system_stats":
@@ -118,8 +146,12 @@ def setup(tmp_path):
     (tmp_path / "Wrong save.json").write_text(json.dumps(UI_SAVE))
     (tmp_path / "notes.txt").write_text("ignored")
     fake = FakeComfy()
-    cui = comfy.Comfy("http://127.0.0.1:8188", [str(tmp_path)],
-                      client=httpx.Client(transport=httpx.MockTransport(fake)), ws_factory=None)
+    cui = comfy.Comfy(
+        "http://127.0.0.1:8188",
+        [str(tmp_path)],
+        client=httpx.Client(transport=httpx.MockTransport(fake)),
+        ws_factory=None,
+    )
     cfg = config.Config(token=TOKEN, services=config.DEFAULT_SERVICES)
     return TestClient(create_app(cfg, comfy_client=cui)), fake, cui
 
@@ -142,8 +174,11 @@ def test_list_workflows(setup):
 
 def test_generate_and_finish(setup):
     c, fake, _ = setup
-    r = c.post("/api/v1/comfy/generate", headers=AUTH,
-               json={"workflow": "Basic", "prompt": "a fox", "width": 1024, "height": 1024, "seed": 5}).json()
+    r = c.post(
+        "/api/v1/comfy/generate",
+        headers=AUTH,
+        json={"workflow": "Basic", "prompt": "a fox", "width": 1024, "height": 1024, "seed": 5},
+    ).json()
     assert r["ok"] and r["prompt_id"] == "p1" and r["seed"] == 5
     sent = fake.prompts[0]["prompt"]
     assert sent["6"]["inputs"]["text"] == "a fox" and sent["5"]["inputs"]["width"] == 1024
@@ -157,12 +192,18 @@ def test_generate_and_finish(setup):
     fake.pending, fake.running = [], [[1, "p1", {}, {}, []]]
     assert c.get("/api/v1/comfy/jobs/p1", headers=AUTH).json()["state"] == "running"
 
-    fake.history["p1"] = {"status": {"status_str": "success", "completed": True, "messages": []},
-                          "outputs": {"9": {"images": [{"filename": "ComfyUI_00001_.png", "subfolder": "", "type": "output"}]}}}
+    fake.history["p1"] = {
+        "status": {"status_str": "success", "completed": True, "messages": []},
+        "outputs": {"9": {"images": [{"filename": "ComfyUI_00001_.png", "subfolder": "", "type": "output"}]}},
+    }
     j = c.get("/api/v1/comfy/jobs/p1", headers=AUTH).json()
     assert j["state"] == "done" and j["images"][0]["filename"] == "ComfyUI_00001_.png" and j["seed"] == 5
 
-    img = c.get("/api/v1/comfy/image", headers=AUTH, params={"filename": "ComfyUI_00001_.png", "subfolder": "", "type": "output"})
+    img = c.get(
+        "/api/v1/comfy/image",
+        headers=AUTH,
+        params={"filename": "ComfyUI_00001_.png", "subfolder": "", "type": "output"},
+    )
     assert img.status_code == 200 and img.content.startswith(b"\x89PNG")
 
 
@@ -184,15 +225,24 @@ def test_errors_are_plain_words(setup):
     assert r.status_code == 400 and "Export (API)" in r.json()["detail"]
     r = c.post("/api/v1/comfy/generate", headers=AUTH, json={"workflow": "../../etc/passwd"})
     assert r.status_code == 400
-    fake.history["p9"] = {"status": {"status_str": "error", "messages": [["execution_error",
-                          {"node_type": "KSampler", "exception_message": "CUDA out of memory"}]]}, "outputs": {}}
+    fake.history["p9"] = {
+        "status": {
+            "status_str": "error",
+            "messages": [["execution_error", {"node_type": "KSampler", "exception_message": "CUDA out of memory"}]],
+        },
+        "outputs": {},
+    }
     j = c.get("/api/v1/comfy/jobs/p9", headers=AUTH).json()
     assert j["state"] == "error" and "out of memory" in j["message"]
 
 
 def test_bad_image_names_refused(setup):
     c, _, _ = setup
-    for params in ({"filename": "../x.png"}, {"filename": "a.png", "subfolder": "../.."}, {"filename": "a.png", "type": "input"}):
+    for params in (
+        {"filename": "../x.png"},
+        {"filename": "a.png", "subfolder": "../.."},
+        {"filename": "a.png", "type": "input"},
+    ):
         assert c.get("/api/v1/comfy/image", headers=AUTH, params=params).status_code == 400
 
 

@@ -87,6 +87,5 @@ def load(path: Path = DEFAULT_PATH) -> Config:
         rc_folders=[str(Path(p).expanduser()) for p in raw.get("rc_folders", [])],
         claude_path=str(raw.get("claude_path", "")),
         comfy_url=str(raw.get("comfy_url", "http://127.0.0.1:8188")).rstrip("/"),
-        comfy_workflows=[str(Path(p).expanduser()) for p in raw.get("comfy_workflows", [])]
-        or [str(DEFAULT_WORKFLOWS)],
+        comfy_workflows=[str(Path(p).expanduser()) for p in raw.get("comfy_workflows", [])] or [str(DEFAULT_WORKFLOWS)],
     )

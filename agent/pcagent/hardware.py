@@ -12,7 +12,7 @@ import psutil
 
 from .util import run
 
-GIB = 1024 ** 3
+GIB = 1024**3
 
 # Drive warnings. A drive is "warn" when it's this full, or has this little room left.
 WARN_PERCENT = 90.0
@@ -21,8 +21,21 @@ WARN_FREE_GIB = 20.0
 CRIT_FREE_GIB = 10.0
 
 # Real on-disk filesystems. Skips tmpfs, overlay, squashfs (snaps), network mounts, etc.
-_REAL_FS = {"ext2", "ext3", "ext4", "btrfs", "xfs", "f2fs", "bcachefs", "zfs",
-            "ntfs", "ntfs3", "fuseblk", "exfat", "vfat"}
+_REAL_FS = {
+    "ext2",
+    "ext3",
+    "ext4",
+    "btrfs",
+    "xfs",
+    "f2fs",
+    "bcachefs",
+    "zfs",
+    "ntfs",
+    "ntfs3",
+    "fuseblk",
+    "exfat",
+    "vfat",
+}
 _SKIP_MOUNT_PREFIXES = ("/boot", "/efi", "/var/lib/docker", "/snap")
 
 _PCI_VENDORS = {"0x10de": "nvidia", "0x1002": "amd", "0x8086": "intel"}
@@ -34,12 +47,18 @@ def _gb(n: float | int | None) -> float | None:
 
 # ---------------------------------------------------------------- GPU
 
+
 def _nvidia() -> list[dict]:
     if not shutil.which("nvidia-smi"):
         return []
-    r = run(["nvidia-smi",
-             "--query-gpu=name,memory.used,memory.total,temperature.gpu,utilization.gpu,power.draw",
-             "--format=csv,noheader,nounits"], timeout=5)
+    r = run(
+        [
+            "nvidia-smi",
+            "--query-gpu=name,memory.used,memory.total,temperature.gpu,utilization.gpu,power.draw",
+            "--format=csv,noheader,nounits",
+        ],
+        timeout=5,
+    )
     if not r.ok:
         return []
     out = []
@@ -53,14 +72,21 @@ def _nvidia() -> list[dict]:
                 return float(s)
             except ValueError:  # "[N/A]"
                 return None
+
         used, total = num(parts[1]), num(parts[2])  # MiB
-        out.append({
-            "vendor": "nvidia", "name": parts[0],
-            "vram_used_gb": None if used is None else round(used / 1024, 1),
-            "vram_total_gb": None if total is None else round(total / 1024, 1),
-            "temp_c": num(parts[3]), "hotspot_c": None, "mem_temp_c": None,
-            "busy_percent": num(parts[4]), "power_w": num(parts[5]),
-        })
+        out.append(
+            {
+                "vendor": "nvidia",
+                "name": parts[0],
+                "vram_used_gb": None if used is None else round(used / 1024, 1),
+                "vram_total_gb": None if total is None else round(total / 1024, 1),
+                "temp_c": num(parts[3]),
+                "hotspot_c": None,
+                "mem_temp_c": None,
+                "busy_percent": num(parts[4]),
+                "power_w": num(parts[5]),
+            }
+        )
     return out
 
 
@@ -137,14 +163,19 @@ def _sysfs_gpus(root: str = "/sys/class/drm") -> list[dict]:
             continue
         used = _read_int(os.path.join(dev, "mem_info_vram_used"))
         temps = _hwmon_temps(dev)
-        out.append({
-            "vendor": vendor, "name": _amd_name(dev) if vendor == "amd" else "Intel GPU",
-            "vram_used_gb": _gb(used), "vram_total_gb": _gb(total),
-            "temp_c": temps.get("edge") or temps.get("temp1_input"),
-            "hotspot_c": temps.get("junction"), "mem_temp_c": temps.get("mem"),
-            "busy_percent": _read_int(os.path.join(dev, "gpu_busy_percent")),
-            "power_w": _hwmon_power(dev),
-        })
+        out.append(
+            {
+                "vendor": vendor,
+                "name": _amd_name(dev) if vendor == "amd" else "Intel GPU",
+                "vram_used_gb": _gb(used),
+                "vram_total_gb": _gb(total),
+                "temp_c": temps.get("edge") or temps.get("temp1_input"),
+                "hotspot_c": temps.get("junction"),
+                "mem_temp_c": temps.get("mem"),
+                "busy_percent": _read_int(os.path.join(dev, "gpu_busy_percent")),
+                "power_w": _hwmon_power(dev),
+            }
+        )
     return out
 
 
@@ -162,6 +193,7 @@ def gpus() -> list[dict]:
 
 
 # ---------------------------------------------------------------- drives
+
 
 def _label(mount: str) -> str:
     if mount == "/":
@@ -206,10 +238,18 @@ def drives() -> list[dict]:
         if u.total < GIB:  # tiny partitions aren't worth a line
             continue
         total, free = u.total / GIB, u.free / GIB
-        out.append({
-            "label": _label(p.mountpoint), "mount": p.mountpoint, "device": p.device, "fstype": p.fstype,
-            "total_gb": round(total, 1), "used_gb": round(u.used / GIB, 1), "free_gb": round(free, 1),
-            "percent": u.percent, "level": drive_level(u.percent, free, total),
-        })
+        out.append(
+            {
+                "label": _label(p.mountpoint),
+                "mount": p.mountpoint,
+                "device": p.device,
+                "fstype": p.fstype,
+                "total_gb": round(total, 1),
+                "used_gb": round(u.used / GIB, 1),
+                "free_gb": round(free, 1),
+                "percent": u.percent,
+                "level": drive_level(u.percent, free, total),
+            }
+        )
     out.sort(key=lambda d: (d["mount"] != "/", d["mount"] != "/home", d["mount"]))
     return out
