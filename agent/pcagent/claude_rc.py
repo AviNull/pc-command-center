@@ -133,8 +133,24 @@ def start_session(path: str, roots: list[str], extra: list[str], claude_path: st
     )
     env_path = os.pathsep.join([str(Path(claude).parent), os.environ.get("PATH", "/usr/bin")])
     r = run(
-        [*TMUX, "new-session", "-d", "-s", name, "-c", folder, "-x", "220", "-y", "50",
-         "-e", f"PATH={env_path}", "sh", "-c", inner],
+        [
+            *TMUX,
+            "new-session",
+            "-d",
+            "-s",
+            name,
+            "-c",
+            folder,
+            "-x",
+            "220",
+            "-y",
+            "50",
+            "-e",
+            f"PATH={env_path}",
+            "sh",
+            "-c",
+            inner,
+        ],
         timeout=10,
     )
     if not r.ok:

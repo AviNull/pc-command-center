@@ -1,0 +1,28 @@
+{
+  // Biome: lint + format for the control page's JavaScript and CSS. Runs before every commit.
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+  "files": { "includes": ["web/app/static/**/*.js", "web/app/static/**/*.css"] },
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },
+  "css": {
+    // style.css keeps one rule per line on purpose so the whole theme fits on a screen.
+    "formatter": { "enabled": false }
+  },
+  "javascript": { "formatter": { "quoteStyle": "double" } },
+  "linter": {
+    "rules": {
+      "preset": "recommended",
+      "complexity": {
+        // style.css needs "[hidden] { display: none !important }" so hidden rows/flex boxes really hide.
+        "noImportantStyles": "off"
+      },
+      "suspicious": {
+        // app.js is a classic <script>, not a module, so "use strict" is not redundant.
+        "noRedundantUseStrict": "off"
+      },
+      "style": {
+        // Flags unrelated rules (".meter-head b" vs ".screen-state.lit b") that never hit the same element.
+        "noDescendingSpecificity": "off"
+      }
+    }
+  }
+}

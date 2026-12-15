@@ -3,7 +3,7 @@ from collections import namedtuple
 from pcagent import hardware
 from pcagent.util import CmdResult
 
-GIB = 1024 ** 3
+GIB = 1024**3
 
 
 def _w(path, text):
@@ -29,7 +29,7 @@ def _amd_card(root, n, vram_total, vram_used, busy=55):
 def test_amd_from_sysfs(tmp_path, monkeypatch):
     monkeypatch.setattr(hardware.shutil, "which", lambda _: None)
     _amd_card(tmp_path, 1, 16 * GIB, 12 * GIB)
-    _amd_card(tmp_path, 2, 512 * 1024 ** 2, 100 * 1024 ** 2, busy=0)  # tiny iGPU
+    _amd_card(tmp_path, 2, 512 * 1024**2, 100 * 1024**2, busy=0)  # tiny iGPU
     found = hardware._sysfs_gpus(str(tmp_path))
     assert len(found) == 2
     monkeypatch.setattr(hardware, "_sysfs_gpus", lambda: found)
@@ -43,8 +43,11 @@ def test_amd_from_sysfs(tmp_path, monkeypatch):
 
 def test_nvidia(monkeypatch):
     monkeypatch.setattr(hardware.shutil, "which", lambda _: "/usr/bin/nvidia-smi")
-    monkeypatch.setattr(hardware, "run", lambda *a, **k: CmdResult(
-        True, 0, "NVIDIA GeForce RTX 4080, 8192, 16376, 58, 97, 280.12\n", ""))
+    monkeypatch.setattr(
+        hardware,
+        "run",
+        lambda *a, **k: CmdResult(True, 0, "NVIDIA GeForce RTX 4080, 8192, 16376, 58, 97, 280.12\n", ""),
+    )
     monkeypatch.setattr(hardware, "_sysfs_gpus", lambda: [])
     g = hardware.gpus()[0]
     assert g["vendor"] == "nvidia" and g["vram_used_gb"] == 8.0 and g["vram_total_gb"] == 16.0
@@ -64,9 +67,9 @@ Usage = namedtuple("Usage", "total used free percent")
 def test_drives_dedupe_and_warn(monkeypatch):
     parts = [
         Part("/dev/nvme0n1p2", "/", "btrfs", ""),
-        Part("/dev/nvme0n1p2", "/home", "btrfs", ""),   # same btrfs device: shown once
+        Part("/dev/nvme0n1p2", "/home", "btrfs", ""),  # same btrfs device: shown once
         Part("/dev/nvme0n1p2", "/var/log", "btrfs", ""),
-        Part("/dev/nvme0n1p1", "/boot", "vfat", ""),     # skipped
+        Part("/dev/nvme0n1p1", "/boot", "vfat", ""),  # skipped
         Part("/dev/sda1", "/mnt/Games", "ext4", ""),
         Part("/dev/sdb1", "/run/media/j/Backup", "ntfs3", ""),
         Part("tmpfs", "/tmp", "tmpfs", ""),
@@ -84,6 +87,6 @@ def test_drives_dedupe_and_warn(monkeypatch):
 
 
 def test_drive_level_free_space():
-    assert hardware.drive_level(80, 15, 4000) == "warn"       # 80% but only 15 GB left
+    assert hardware.drive_level(80, 15, 4000) == "warn"  # 80% but only 15 GB left
     assert hardware.drive_level(85, 8, 4000) == "critical"
-    assert hardware.drive_level(80, 15, 60) == "ok"           # small drive: percent rule only
+    assert hardware.drive_level(80, 15, 60) == "ok"  # small drive: percent rule only

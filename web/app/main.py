@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 from urllib.parse import quote
 
 import httpx
@@ -31,23 +32,29 @@ SLOW = httpx.Timeout(45.0, connect=4.0)  # rc/start waits up to ~25 s for Claude
 class DisplayReq(BaseModel):
     state: Literal["on", "off"]
 
+
 class TimerReq(BaseModel):
     minutes: float | None = Field(default=None, gt=0, le=240)
     cancel: bool = False
+
 
 class BlockerActReq(BaseModel):
     key: str = Field(max_length=1000)
     action: Literal["close", "pause"]
 
+
 class PowerReq(BaseModel):
     action: Literal["reboot", "shutdown"]
     confirm: bool = False
 
+
 class RcStartReq(BaseModel):
-    folder: str
+    folder: str = Field(max_length=4096)
+
 
 class RcStopReq(BaseModel):
-    session: str
+    session: str = Field(max_length=200)
+
 
 class ComfyGenerateReq(BaseModel):
     workflow: str = Field(max_length=200)
@@ -57,11 +64,14 @@ class ComfyGenerateReq(BaseModel):
     height: int | None = Field(default=None, ge=64, le=4096)
     seed: int | None = Field(default=None, ge=0, le=2**53 - 1)
 
+
 class ComfyCancelReq(BaseModel):
     prompt_id: str = Field(max_length=100)
 
+
 class AppReq(BaseModel):
     app: str = Field(max_length=64, pattern=r"^[a-z0-9-]+$")
+
 
 SAFE_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 IMAGE_TIMEOUT = httpx.Timeout(60.0, connect=4.0)
@@ -77,8 +87,23 @@ FORBIDDEN_PAGE = """<!doctype html><meta name=viewport content="width=device-wid
 <p style="color:#9aa">Your address was {ip}.</p>"""
 
 
-def create_app(settings: config.Settings, transport: httpx.AsyncBaseTransport | None = None,
-               wol_send: Callable[[str, str | None], list[str]] = wol.send) -> FastAPI:
+def agent_error(data: Any) -> str:
+    """A plain sentence from an agent's error reply. FastAPI's own errors put a list in "detail"."""
+    if not isinstance(data, dict):
+        return "request failed"
+    msg = data.get("message") or data.get("detail")
+    if isinstance(msg, str) and msg.strip():
+        return msg.strip()
+    if isinstance(msg, list):
+        return "it didn't accept that request. Its agent may be out of date: re-run the install line on it."
+    return "request failed"
+
+
+def create_app(
+    settings: config.Settings,
+    transport: httpx.AsyncBaseTransport | None = None,
+    wol_send: Callable[[str, str | None], list[str]] = wol.send,
+) -> FastAPI:
     pcs = {pc.id: pc for pc in settings.pcs}
 
     @asynccontextmanager
@@ -87,8 +112,14 @@ def create_app(settings: config.Settings, transport: httpx.AsyncBaseTransport | 
         yield
         await app.state.http.aclose()
 
-    app = FastAPI(title="PC Command Center", version=__version__, lifespan=lifespan,
-                  docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(
+        title="PC Command Center",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -109,25 +140,29 @@ def create_app(settings: config.Settings, transport: httpx.AsyncBaseTransport | 
             raise HTTPException(404, "Unknown PC")
         return pc
 
-    async def call(pc: config.PC, method: str, path: str, body: Any = None,
-                   timeout: httpx.Timeout = FAST, auth: bool = True) -> tuple[int, Any]:
+    async def call(
+        pc: config.PC, method: str, path: str, body: Any = None, timeout: httpx.Timeout = FAST, auth: bool = True
+    ) -> tuple[int, Any]:
         headers = {"Authorization": f"Bearer {pc.token}"} if auth else {}
         try:
-            r = await app.state.http.request(method, f"{pc.url}/api/v1{path}", json=body,
-                                             headers=headers, timeout=timeout)
+            r = await app.state.http.request(
+                method, f"{pc.url}/api/v1{path}", json=body, headers=headers, timeout=timeout
+            )
         except httpx.TimeoutException:
             return 504, {"ok": False, "message": f"{pc.name} took too long to answer."}
         except httpx.HTTPError:
             return 502, {"ok": False, "message": f"Can't reach {pc.name}. Is it on and connected to Tailscale?"}
         if r.status_code == 401:
-            return 502, {"ok": False, "message": f"{pc.name} rejected the token. Check {pc.name}'s token in the app settings."}
+            return 502, {
+                "ok": False,
+                "message": f"{pc.name} rejected the token. Check {pc.name}'s token in the app settings.",
+            }
         try:
             data = r.json()
         except ValueError:
             return 502, {"ok": False, "message": f"{pc.name} sent back something unexpected."}
         if r.status_code >= 400:
-            msg = data.get("detail") if isinstance(data, dict) else None
-            return r.status_code, {"ok": False, "message": f"{pc.name}: {msg or 'request failed'}"}
+            return r.status_code, {"ok": False, "message": f"{pc.name}: {agent_error(data)}"}
         return 200, data
 
     def reply(result: tuple[int, Any]) -> JSONResponse:
@@ -151,8 +186,10 @@ def create_app(settings: config.Settings, transport: httpx.AsyncBaseTransport | 
 
     @app.get("/api/pcs")
     def list_pcs():
-        return {"pcs": [{"id": p.id, "name": p.name, "can_wake": bool(p.mac)} for p in settings.pcs],
-                "problems": settings.problems}
+        return {
+            "pcs": [{"id": p.id, "name": p.name, "can_wake": bool(p.mac)} for p in settings.pcs],
+            "problems": settings.problems,
+        }
 
     @app.get("/api/pcs/{pc_id}/overview")
     async def overview(pc_id: str):
@@ -171,8 +208,13 @@ def create_app(settings: config.Settings, transport: httpx.AsyncBaseTransport | 
         return reply(await call(get_pc(pc_id), "POST", "/display", req.model_dump()))
 
     def outdated(pc: config.PC, what: str) -> JSONResponse:
-        return JSONResponse({"ok": False, "message": f"{pc.name}'s agent is out of date. Re-run the install line on "
-                             f"{pc.name} to get {what}."}, status_code=502)
+        return JSONResponse(
+            {
+                "ok": False,
+                "message": f"{pc.name}'s agent is out of date. Re-run the install line on {pc.name} to get {what}.",
+            },
+            status_code=502,
+        )
 
     @app.post("/api/pcs/{pc_id}/display/timer")
     async def display_timer(pc_id: str, req: TimerReq):
@@ -200,8 +242,9 @@ def create_app(settings: config.Settings, transport: httpx.AsyncBaseTransport | 
     async def wake(pc_id: str):
         pc = get_pc(pc_id)
         if not pc.mac:
-            return JSONResponse({"ok": False, "message": f"Wake isn't set up for {pc.name} (no PC_MAC setting)."},
-                                status_code=400)
+            return JSONResponse(
+                {"ok": False, "message": f"Wake isn't set up for {pc.name} (no PC_MAC setting)."}, status_code=400
+            )
         try:
             sent = await asyncio.to_thread(wol_send, pc.mac, pc.wol_broadcast)
         except OSError as e:
@@ -214,11 +257,11 @@ def create_app(settings: config.Settings, transport: httpx.AsyncBaseTransport | 
     async def rc_info(pc_id: str):
         pc = get_pc(pc_id)
         (fc, folders), (sc, sessions) = await asyncio.gather(
-            call(pc, "GET", "/rc/folders"), call(pc, "GET", "/rc/sessions"))
+            call(pc, "GET", "/rc/folders"), call(pc, "GET", "/rc/sessions")
+        )
         if fc != 200:
             return reply((fc, folders))
-        return {"folders": folders.get("folders", []),
-                "sessions": sessions.get("sessions", []) if sc == 200 else []}
+        return {"folders": folders.get("folders", []), "sessions": sessions.get("sessions", []) if sc == 200 else []}
 
     @app.post("/api/pcs/{pc_id}/rc/start")
     async def rc_start(pc_id: str, req: RcStartReq):
@@ -233,8 +276,14 @@ def create_app(settings: config.Settings, transport: httpx.AsyncBaseTransport | 
         pc = get_pc(pc_id)
         code, data = await call(pc, "POST", f"/apps/{action}", req.model_dump(), timeout=SLOW)
         if code == 404:  # agent from before this feature
-            return JSONResponse({"ok": False, "message": f"{pc.name}'s agent is out of date. Re-run the install line on "
-                                 f"{pc.name} to get Start/Stop buttons."}, status_code=502)
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "message": f"{pc.name}'s agent is out of date. Re-run the install line on "
+                    f"{pc.name} to get Start/Stop buttons.",
+                },
+                status_code=502,
+            )
         return reply((code, data))
 
     @app.post("/api/pcs/{pc_id}/apps/start")
@@ -251,8 +300,14 @@ def create_app(settings: config.Settings, transport: httpx.AsyncBaseTransport | 
         pc = get_pc(pc_id)
         code, data = await call(pc, "GET", "/comfy/workflows")
         if code == 404:  # agent from before this feature
-            return JSONResponse({"ok": False, "message": f"{pc.name}'s agent is out of date. Re-run the install line on "
-                                 f"{pc.name} to add image generation."}, status_code=502)
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "message": f"{pc.name}'s agent is out of date. Re-run the install line on "
+                    f"{pc.name} to add image generation.",
+                },
+                status_code=502,
+            )
         return reply((code, data))
 
     @app.post("/api/pcs/{pc_id}/comfy/generate")
@@ -268,13 +323,15 @@ def create_app(settings: config.Settings, transport: httpx.AsyncBaseTransport | 
         return reply(await call(get_pc(pc_id), "POST", "/comfy/cancel", req.model_dump()))
 
     @app.get("/api/pcs/{pc_id}/comfy/image")
-    async def comfy_image(pc_id: str, filename: str, subfolder: str = "", type: str = "output",
-                          download: bool = False):
+    async def comfy_image(pc_id: str, filename: str, subfolder: str = "", type: str = "output", download: bool = False):
         pc = get_pc(pc_id)
         try:
             r = await app.state.http.get(
-                f"{pc.url}/api/v1/comfy/image", params={"filename": filename, "subfolder": subfolder, "type": type},
-                headers={"Authorization": f"Bearer {pc.token}"}, timeout=IMAGE_TIMEOUT)
+                f"{pc.url}/api/v1/comfy/image",
+                params={"filename": filename, "subfolder": subfolder, "type": type},
+                headers={"Authorization": f"Bearer {pc.token}"},
+                timeout=IMAGE_TIMEOUT,
+            )
         except httpx.HTTPError:
             return JSONResponse({"ok": False, "message": f"Can't reach {pc.name}."}, status_code=502)
         ctype = r.headers.get("content-type", "").split(";")[0].strip().lower()
@@ -297,10 +354,13 @@ def main() -> None:
     settings = config.load()
     for p in settings.problems:
         log.warning(p)
-    log.info("PC Command Center page %s on port %d for: %s", __version__, settings.port,
-             ", ".join(p.name for p in settings.pcs) or "(no PCs)")
-    uvicorn.run(create_app(settings), host="0.0.0.0", port=settings.port, log_level="info",
-                proxy_headers=False)
+    log.info(
+        "PC Command Center page %s on port %d for: %s",
+        __version__,
+        settings.port,
+        ", ".join(p.name for p in settings.pcs) or "(no PCs)",
+    )
+    uvicorn.run(create_app(settings), host="0.0.0.0", port=settings.port, log_level="info", proxy_headers=False)
 
 
 if __name__ == "__main__":

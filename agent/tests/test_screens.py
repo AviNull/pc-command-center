@@ -5,7 +5,6 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
-
 from pcagent import blockers, config, display
 from pcagent.main import create_app
 
@@ -14,6 +13,7 @@ H = {"Authorization": f"Bearer {TOKEN}"}
 
 
 # ---- screens on/off ----
+
 
 def test_parse_dpms_real_output():
     out = "dpms mode for screen DP-2: off\ndpms mode for screen DP-1: off\ndpms mode for screen HDMI-A-1: on\n"
@@ -36,8 +36,14 @@ def test_screen_state_no_desktop(monkeypatch):
 def test_screen_state_unknown_without_kde(monkeypatch):
     display.forget_screen_state()
     monkeypatch.setattr(display, "session_env", lambda: {"WAYLAND_DISPLAY": "wayland-0"})
-    monkeypatch.setattr(display, "run", lambda *a, **k: display.run.__class__ and
-                        __import__("pcagent.util", fromlist=["CmdResult"]).CmdResult(False, 124, "", "timed out"))
+    monkeypatch.setattr(
+        display,
+        "run",
+        lambda *a, **k: (
+            display.run.__class__
+            and __import__("pcagent.util", fromlist=["CmdResult"]).CmdResult(False, 124, "", "timed out")
+        ),
+    )
     s = display.get_screen_state()
     assert s["state"] == "unknown" and "6.3" in s["message"]
     display.forget_screen_state()
@@ -46,8 +52,11 @@ def test_screen_state_unknown_without_kde(monkeypatch):
 @pytest.fixture
 def client(monkeypatch):
     display.forget_screen_state()
-    monkeypatch.setattr(display, "get_screen_state",
-                        lambda max_age=3.0: {"state": "off", "screens": [{"name": "DP-1", "mode": "off", "on": False}], "message": ""})
+    monkeypatch.setattr(
+        display,
+        "get_screen_state",
+        lambda max_age=3.0: {"state": "off", "screens": [{"name": "DP-1", "mode": "off", "on": False}], "message": ""},
+    )
     app = create_app(config.Config(token=TOKEN, services=config.DEFAULT_SERVICES))
     fired = []
     app.state.off_timer._action = lambda: fired.append(1)
@@ -61,6 +70,7 @@ def test_status_includes_screens(client):
 
 
 # ---- timer ----
+
 
 def test_timer_start_and_cancel(client):
     c, _, fired = client
@@ -98,6 +108,7 @@ def test_timer_restart_replaces_old_one():
 
 # ---- kill the blocker ----
 
+
 @pytest.fixture
 def victim(tmp_path):
     # A uniquely named program to stand in for "the app keeping the screen on".
@@ -111,8 +122,16 @@ def victim(tmp_path):
 
 
 def _kde_item(who):
-    return {"source": "kde", "who": who, "why": "Playing video", "what": "idle", "mode": "block",
-            "pid": None, "blocks_screen_off": True, "harmless": False}
+    return {
+        "source": "kde",
+        "who": who,
+        "why": "Playing video",
+        "what": "idle",
+        "mode": "block",
+        "pid": None,
+        "blocks_screen_off": True,
+        "harmless": False,
+    }
 
 
 def test_close_named_app(victim, monkeypatch):
@@ -133,8 +152,17 @@ def test_unknown_key_does_nothing(monkeypatch):
 
 def test_wont_close_system_or_self(monkeypatch):
     monkeypatch.setattr(blockers, "playing_players", lambda: [])
-    root_item = {"source": "system", "who": "ModemManager", "why": "", "what": "idle", "mode": "block",
-                 "pid": 1, "uid": 0, "blocks_screen_off": True, "harmless": False}
+    root_item = {
+        "source": "system",
+        "who": "ModemManager",
+        "why": "",
+        "what": "idle",
+        "mode": "block",
+        "pid": 1,
+        "uid": 0,
+        "blocks_screen_off": True,
+        "harmless": False,
+    }
     me = {**root_item, "who": "agent", "pid": os.getpid(), "uid": os.getuid()}
     nothing = _kde_item("no-such-program-zzz")
     items = [root_item, me, nothing]
@@ -152,8 +180,9 @@ def test_harmless_items_get_no_buttons(monkeypatch):
 
 
 def test_pause_matches_player_by_process(victim, monkeypatch):
-    monkeypatch.setattr(blockers, "playing_players",
-                        lambda: [{"bus": "org.mpris.MediaPlayer2.screenhog", "pids": {victim.pid, 1}}])
+    monkeypatch.setattr(
+        blockers, "playing_players", lambda: [{"bus": "org.mpris.MediaPlayer2.screenhog", "pids": {victim.pid, 1}}]
+    )
     calls = []
     monkeypatch.setattr(blockers, "run", lambda cmd, **k: calls.append(cmd))
     items = [_kde_item("screenhog")]

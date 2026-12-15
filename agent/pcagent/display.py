@@ -66,8 +66,11 @@ def get_screen_state(max_age: float = 3.0) -> dict:
     # Old kscreen-doctor versions hang on `show`, so keep the timeout short.
     env = session_env()
     if not env.get("WAYLAND_DISPLAY"):
-        value = {"state": "unknown", "screens": [], "message":
-                 "Nobody is logged in to the desktop. It may be sitting at the login screen."}
+        value = {
+            "state": "unknown",
+            "screens": [],
+            "message": "Nobody is logged in to the desktop. It may be sitting at the login screen.",
+        }
         with _cache_lock:
             _cache.update(at=time.monotonic(), value=value)
         return value
@@ -98,6 +101,7 @@ def forget_screen_state() -> None:
 # Runs inside the agent, so it keeps counting after you close the page.
 # Restarting the agent (or the PC) drops it.
 
+
 class OffTimer:
     def __init__(self, action=None, clock=time.time):
         self._action = action or (lambda: set_displays("off"))
@@ -125,7 +129,9 @@ class OffTimer:
             t.daemon = True
             self._timer = t
             t.start()
-        label = f"{int(minutes)} minute{'s' if minutes != 1 else ''}" if minutes == int(minutes) else f"{minutes} minutes"
+        label = (
+            f"{int(minutes)} minute{'s' if minutes != 1 else ''}" if minutes == int(minutes) else f"{minutes} minutes"
+        )
         return {"ok": True, "message": f"Screens will turn off in {label}.", **self.info()}
 
     def cancel(self) -> dict:

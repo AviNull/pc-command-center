@@ -1,6 +1,7 @@
 "use strict";
 
 const REFRESH_MS = 20000;
+const API_TIMEOUT_MS = 70000;
 const $ = (s) => document.querySelector(s);
 
 function el(tag, attrs = {}, ...kids) {
@@ -11,30 +12,66 @@ function el(tag, attrs = {}, ...kids) {
     else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
     else n.setAttribute(k, v === true ? "" : v);
   }
-  for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) n.append(k instanceof Node ? k : String(k));
+  for (const k of kids.flat())
+    if (k !== null && k !== undefined && k !== false) n.append(k instanceof Node ? k : String(k));
   return n;
 }
 
 async function api(path, body) {
-  const opts = body === undefined ? {} : {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  };
+  const opts =
+    body === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        };
+  // Never wait forever: the slowest real request (starting Claude or an app) takes under a minute.
+  if (window.AbortSignal?.timeout) opts.signal = AbortSignal.timeout(API_TIMEOUT_MS);
   let res, data;
   try {
     res = await fetch(path, opts);
   } catch {
-    return { ok: false, message: "Can't reach the control page. Is Tailscale on?" };
+    pageReachable(false);
+    return { ok: false, unreachable: true, message: "Can't reach the control page. Is Tailscale on?" };
   }
-  try { data = await res.json(); } catch { data = {}; }
+  pageReachable(true);
+  try {
+    data = await res.json();
+  } catch {
+    data = {};
+  }
   if (!res.ok && data.ok === undefined) data.ok = false;
-  if (!res.ok && !data.message) data.message = data.detail ? String(data.detail) : `Something went wrong (${res.status}).`;
+  if (!res.ok && !data.message)
+    data.message = data.detail ? String(data.detail) : `Something went wrong (${res.status}).`;
   return data;
+}
+
+// Banner across the top while the phone can't reach the control page at all.
+// The PC cards keep their last known state (greyed, with "last checked") instead of claiming the PCs are off.
+let lastPageContact = null;
+function pageReachable(ok) {
+  const bar = $("#netbar");
+  if (ok) {
+    lastPageContact = new Date();
+    bar.hidden = true;
+    return;
+  }
+  bar.textContent = lastPageContact
+    ? `Can't reach the control page (last contact ${fmtClock(lastPageContact)}). Is Tailscale on? Tap ↻ to try again.`
+    : "Can't reach the control page. Is Tailscale on? Tap ↻ to try again.";
+  bar.hidden = false;
+}
+
+function fmtClock(d) {
+  return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
 // Drawn icon instead of the ⏻ character, which many phone fonts lack.
 function powerIcon() {
   const s = el("span", { class: "ico", "aria-hidden": "true" });
-  s.innerHTML = '<svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" ' +
+  s.innerHTML =
+    '<svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" ' +
     'stroke-width="2.5" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>';
   return s;
 }
@@ -43,7 +80,7 @@ let toastTimer;
 function toast(msg, isErr = false) {
   const t = $("#toast");
   t.textContent = msg;
-  t.className = "show" + (isErr ? " err" : "");
+  t.className = `show${isErr ? " err" : ""}`;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (t.className = ""), isErr ? 6000 : 3500);
 }
@@ -62,7 +99,12 @@ async function busy(btn, fn) {
   if (btn.disabled) return;
   btn.disabled = true;
   btn.classList.add("busy");
-  try { return await fn(); } finally { btn.disabled = false; btn.classList.remove("busy"); }
+  try {
+    return await fn();
+  } finally {
+    btn.disabled = false;
+    btn.classList.remove("busy");
+  }
 }
 
 function report(r, fallback) {
@@ -72,9 +114,11 @@ function report(r, fallback) {
 
 function fmtLeft(s) {
   s = Math.max(0, Math.round(s));
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const h = Math.floor(s / 3600),
+    m = Math.floor((s % 3600) / 60),
+    sec = s % 60;
   const mm = h ? String(m).padStart(2, "0") : String(m);
-  return (h ? `${h}:` : "") + `${mm}:${String(sec).padStart(2, "0")}`;
+  return `${h ? `${h}:` : ""}${mm}:${String(sec).padStart(2, "0")}`;
 }
 
 const TIMER_PRESETS = [5, 10, 15, 30, 60];
@@ -87,7 +131,9 @@ function fmtGb(gb) {
 
 function fmtUptime(s) {
   if (s == null) return "";
-  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  const d = Math.floor(s / 86400),
+    h = Math.floor((s % 86400) / 3600),
+    m = Math.floor((s % 3600) / 60);
   return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
 }
 
@@ -114,7 +160,11 @@ class PcCard {
     this.services = el("div", { class: "apps" });
     this.appMsg = el("div");
 
-    const offBtn = el("button", { class: "btn primary", onclick: (e) => this.display(e.currentTarget, "off") }, "🌙 Screens off");
+    const offBtn = el(
+      "button",
+      { class: "btn primary", onclick: (e) => this.display(e.currentTarget, "off") },
+      "🌙 Screens off",
+    );
     const onBtn = el("button", { class: "btn", onclick: (e) => this.display(e.currentTarget, "on") }, "☀️ Screens on");
 
     // "Screens: on/off" line, kept up to date by refresh().
@@ -123,40 +173,89 @@ class PcCard {
     this.timerBox = el("div", { class: "needs-online" });
 
     this.blockersBody = el("div");
-    const whyBtn = el("button", { class: "btn wide", onclick: (e) => this.loadBlockers(e.currentTarget) },
-      "🤔 Why won't my screen turn off?");
+    const whyBtn = el(
+      "button",
+      { class: "btn wide", onclick: (e) => this.loadBlockers(e.currentTarget) },
+      "🤔 Why won't my screen turn off?",
+    );
 
     this.rcBody = el("div", {}, el("p", { class: "muted small" }, "Loading folders…"));
-    const rc = el("details", { class: "needs-online", ontoggle: (e) => e.currentTarget.open && this.loadRc() },
-      el("summary", {}, "🤖 Claude Remote Control"), this.rcBody);
+    const rc = el(
+      "details",
+      { class: "needs-online", ontoggle: (e) => e.currentTarget.open && this.loadRc() },
+      el("summary", {}, "🤖 Claude Remote Control"),
+      this.rcBody,
+    );
 
-    const power = el("details", { class: "needs-online" },
+    const power = el(
+      "details",
+      { class: "needs-online" },
       el("summary", {}, powerIcon(), " Restart / shut down"),
-      el("div", { class: "row" },
+      el(
+        "div",
+        { class: "row" },
         el("button", { class: "btn", onclick: (e) => this.power(e.currentTarget, "reboot") }, "Restart"),
-        el("button", { class: "btn danger", onclick: (e) => this.power(e.currentTarget, "shutdown") }, "Shut down")));
+        el("button", { class: "btn danger", onclick: (e) => this.power(e.currentTarget, "shutdown") }, "Shut down"),
+      ),
+    );
 
     // Wake button: only for wired PCs with a MAC set, only shown while the PC is off.
-    this.wakeRow = this.pc.can_wake ? el("div", { class: "wake-row" },
-      el("button", { class: "btn wake wide", onclick: (e) => this.wake(e.currentTarget) }, "⏰ Wake up " + name)) : null;
+    this.wakeRow = this.pc.can_wake
+      ? el(
+          "div",
+          { class: "wake-row" },
+          el("button", { class: "btn wake wide", onclick: (e) => this.wake(e.currentTarget) }, `⏰ Wake up ${name}`),
+        )
+      : null;
 
-    this.root = el("section", { class: "card offline" },
+    this.root = el(
+      "section",
+      { class: "card offline" },
       el("div", { class: "card-head" }, this.dot, el("h2", {}, name)),
-      this.sub, this.wakeRow, this.driveWarn, this.screenLine, this.chips, this.gpuBox, this.services, this.appMsg,
+      this.sub,
+      this.wakeRow,
+      this.driveWarn,
+      this.screenLine,
+      this.chips,
+      this.gpuBox,
+      this.services,
+      this.appMsg,
       el("div", { class: "row needs-online" }, offBtn, onBtn),
       this.timerBox,
       el("div", { class: "needs-online" }, whyBtn, this.blockersBody),
-      this.drivesBox, rc, power);
+      this.drivesBox,
+      rc,
+      power,
+    );
   }
 
   async refresh() {
+    // Refreshes can overlap (timer, wake watch, ↻). Only the newest answer may draw the card.
+    this.seq = (this.seq || 0) + 1;
+    const seq = this.seq;
     const r = await api(`${this.base}/overview`);
+    if (seq !== this.seq) return;
+    if (r.unreachable) {
+      // The phone lost the control page, not the PC: keep what we last saw, marked as old.
+      this.root.classList.add("stale");
+      this.dot.className = "dot";
+      this.sub.textContent = this.lastSeen
+        ? `Not updated since ${fmtClock(this.lastSeen)} (can't reach the control page)`
+        : "Can't reach the control page.";
+      return;
+    }
+    this.root.classList.remove("stale");
+    this.lastSeen = new Date();
     const online = !!r.online;
     this.root.classList.toggle("offline", !online);
-    this.dot.className = "dot " + (online ? "on" : "off");
+    this.dot.className = `dot ${online ? "on" : "off"}`;
     this.chips.replaceChildren();
     this.services.replaceChildren();
-    if (!online || !r.status) { this.screenLine.replaceChildren(); this.gpuBox.replaceChildren(); this.driveWarn.replaceChildren(); }
+    if (!online || !r.status) {
+      this.screenLine.replaceChildren();
+      this.gpuBox.replaceChildren();
+      this.driveWarn.replaceChildren();
+    }
     if (!online) {
       this.sub.textContent = r.message || "Offline";
       return;
@@ -170,87 +269,145 @@ class PcCard {
     this.showScreens(s.screens);
     this.showTimer(s.screens ? s.screens.timer : undefined);
     const t = s.temps || {};
-    const temp = (label, v) => v == null ? null :
-      el("span", { class: "chip" + (v >= 80 ? " hot" : "") }, `${label} ${Math.round(v)}°`);
+    const temp = (label, v) =>
+      v == null ? null : el("span", { class: `chip${v >= 80 ? " hot" : ""}` }, `${label} ${Math.round(v)}°`);
     const gpus = s.gpus || [];
     this.chips.append(
       // GPU temp moves into the GPU meter when the agent reports one.
       ...[temp("CPU", t.cpu_c), gpus.length ? null : temp("GPU", t.gpu_c), temp("NVMe", t.nvme_c)].filter(Boolean),
       s.cpu_percent != null ? el("span", { class: "chip" }, `CPU ${Math.round(s.cpu_percent)}%`) : "",
-      s.memory_percent != null ? el("span", { class: "chip" }, `RAM ${Math.round(s.memory_percent)}%`) : "");
+      s.memory_percent != null ? el("span", { class: "chip" }, `RAM ${Math.round(s.memory_percent)}%`) : "",
+    );
     this.showGpus(gpus);
     this.showDrives(s.drives);
     const chips = el("div", { class: "chips" });
     this.lastServices = s.services || [];
     for (const svc of s.services || []) {
-      if (svc.id && svc.controls) { this.services.append(this.appRow(svc)); continue; }
+      if (svc.id && svc.controls) {
+        this.services.append(this.appRow(svc));
+        continue;
+      }
       const port = svc.port ? ` :${svc.port}` : "";
       const label = svc.running ? `${svc.name} running${port}` : `${svc.name} stopped`;
-      chips.append(el("span", { class: "chip " + (svc.running ? "run" : "stop") }, label));
+      chips.append(el("span", { class: `chip ${svc.running ? "run" : "stop"}` }, label));
     }
     if (chips.childElementCount) this.services.append(chips);
   }
 
   // 🎮 Radeon RX 9070 XT  [=======    ]  VRAM 12.1 GB of 16 GB · 64° (hotspot 78°) · 98% busy · 212 W
   showGpus(gpus) {
-    this.gpuBox.replaceChildren(...gpus.map((g) => {
-      const pct = g.vram_percent ?? 0;
-      // Cards are sold as "16 GB" but report 15.9 GiB, so round the total.
-      const vram = g.vram_total_gb ? `VRAM ${fmtGb(g.vram_used_gb)} of ${Math.round(g.vram_total_gb)} GB` : "VRAM ?";
-      const hot = Math.max(g.temp_c ?? 0, (g.hotspot_c ?? 0) - 15) >= 80;
-      const bits = [el("b", {}, vram)];
-      if (g.temp_c != null) bits.push(el("span", { class: hot ? "warn-text" : "" },
-        `${Math.round(g.temp_c)}°` + (g.hotspot_c != null ? ` (hotspot ${Math.round(g.hotspot_c)}°)` : "")));
-      if (g.busy_percent != null) bits.push(`${Math.round(g.busy_percent)}% busy`);
-      if (g.power_w != null) bits.push(`${Math.round(g.power_w)} W`);
-      const parts = bits.flatMap((b, i) => (i ? [" · ", b] : [b]));
-      return el("div", { class: "meter gpu" },
-        el("div", { class: "meter-head" }, el("b", {}, "🎮 " + (g.name || "GPU"))),
-        el("div", { class: "bar" + (pct >= 90 ? " full" : "") }, el("span", { style: `width:${Math.min(100, pct)}%` })),
-        el("div", { class: "small muted" }, ...parts));
-    }));
+    this.gpuBox.replaceChildren(
+      ...gpus.map((g) => {
+        const pct = g.vram_percent ?? 0;
+        // Cards are sold as "16 GB" but report 15.9 GiB, so round the total.
+        const vram = g.vram_total_gb ? `VRAM ${fmtGb(g.vram_used_gb)} of ${Math.round(g.vram_total_gb)} GB` : "VRAM ?";
+        const hot = Math.max(g.temp_c ?? 0, (g.hotspot_c ?? 0) - 15) >= 80;
+        const bits = [el("b", {}, vram)];
+        if (g.temp_c != null)
+          bits.push(
+            el(
+              "span",
+              { class: hot ? "warn-text" : "" },
+              `${Math.round(g.temp_c)}°${g.hotspot_c != null ? ` (hotspot ${Math.round(g.hotspot_c)}°)` : ""}`,
+            ),
+          );
+        if (g.busy_percent != null) bits.push(`${Math.round(g.busy_percent)}% busy`);
+        if (g.power_w != null) bits.push(`${Math.round(g.power_w)} W`);
+        const parts = bits.flatMap((b, i) => (i ? [" · ", b] : [b]));
+        return el(
+          "div",
+          { class: "meter gpu" },
+          el("div", { class: "meter-head" }, el("b", {}, `🎮 ${g.name || "GPU"}`)),
+          el("div", { class: `bar${pct >= 90 ? " full" : ""}` }, el("span", { style: `width:${Math.min(100, pct)}%` })),
+          el("div", { class: "small muted" }, ...parts),
+        );
+      }),
+    );
   }
 
   showDrives(drives) {
-    if (!drives) { this.drivesBox.hidden = true; this.driveWarn.replaceChildren(); return; }
+    if (!drives) {
+      this.drivesBox.hidden = true;
+      this.driveWarn.replaceChildren();
+      return;
+    }
     this.drivesBox.hidden = false;
     const bad = drives.filter((d) => d.level !== "ok");
-    this.driveWarn.replaceChildren(...bad.map((d) => el("div", { class: "drive-warn " + d.level },
-      `${d.level === "critical" ? "🚨" : "⚠️"} ${d.label} drive is ${Math.round(d.percent)}% full, ${fmtGb(d.free_gb)} left`)));
-    this.drivesSummary.textContent = "💾 Drives · " + (bad.length
-      ? `${bad.length} nearly full` : drives.length === 1 ? "plenty of room" : `all ${drives.length} have room`);
-    this.drivesBody.replaceChildren(...drives.map((d) => el("div", { class: "meter" },
-      el("div", { class: "meter-head" }, el("b", {}, d.label),
-        el("span", { class: "small muted" }, `${fmtGb(d.free_gb)} free of ${fmtGb(d.total_gb)}`)),
-      el("div", { class: "bar " + d.level }, el("span", { style: `width:${Math.min(100, d.percent)}%` })),
-      el("div", { class: "small muted" }, `${d.mount} · ${Math.round(d.percent)}% used`))));
+    this.driveWarn.replaceChildren(
+      ...bad.map((d) =>
+        el(
+          "div",
+          { class: `drive-warn ${d.level}` },
+          `${d.level === "critical" ? "🚨" : "⚠️"} ${d.label} drive is ${Math.round(d.percent)}% full, ${fmtGb(d.free_gb)} left`,
+        ),
+      ),
+    );
+    this.drivesSummary.textContent =
+      "💾 Drives · " +
+      (bad.length
+        ? `${bad.length} nearly full`
+        : drives.length === 1
+          ? "plenty of room"
+          : `all ${drives.length} have room`);
+    this.drivesBody.replaceChildren(
+      ...drives.map((d) =>
+        el(
+          "div",
+          { class: "meter" },
+          el(
+            "div",
+            { class: "meter-head" },
+            el("b", {}, d.label),
+            el("span", { class: "small muted" }, `${fmtGb(d.free_gb)} free of ${fmtGb(d.total_gb)}`),
+          ),
+          el("div", { class: `bar ${d.level}` }, el("span", { style: `width:${Math.min(100, d.percent)}%` })),
+          el("div", { class: "small muted" }, `${d.mount} · ${Math.round(d.percent)}% used`),
+        ),
+      ),
+    );
   }
 
   // One line per app: ● ComfyUI  running :8188  [Stop]
   appRow(svc) {
-    const pending = this.appPending && this.appPending[svc.id];
+    const pending = this.appPending?.[svc.id];
     let btn;
     if (svc.running) {
       btn = el("button", { class: "btn app-btn", onclick: (e) => this.stopApp(e.currentTarget, svc) }, "Stop");
     } else if (svc.can_start) {
-      btn = el("button", { class: "btn primary app-btn", onclick: (e) => this.startApp(e.currentTarget, svc) }, "Start");
+      btn = el(
+        "button",
+        { class: "btn primary app-btn", onclick: (e) => this.startApp(e.currentTarget, svc) },
+        "Start",
+      );
     } else {
       btn = el("button", { class: "btn app-btn", onclick: () => this.showAppHelp(svc) }, "Set up");
     }
-    if (pending) { btn.disabled = true; btn.classList.add("busy"); }
+    if (pending) {
+      btn.disabled = true;
+      btn.classList.add("busy");
+    }
     const starting = svc.state === "starting" || (!svc.running && pending === "start");
-    const state = starting ? "starting…" : svc.running ? `running${svc.port ? " :" + svc.port : ""}` : "stopped";
+    const state = starting ? "starting…" : svc.running ? `running${svc.port ? ` :${svc.port}` : ""}` : "stopped";
     const shares = (svc.conflicts || []).length
-      ? el("span", { class: "app-note" }, `Shares the graphics card with ${svc.conflicts.join(" and ")}: only one runs at a time.`) : "";
-    return el("div", { class: "app-row" },
-      el("span", { class: "dot inline " + (starting ? "warm" : svc.running ? "on" : "") }),
-      el("span", { class: "app-name" }, svc.name, el("span", { class: "small muted" }, " " + state), shares),
-      btn);
+      ? el(
+          "span",
+          { class: "app-note" },
+          `Shares the graphics card with ${svc.conflicts.join(" and ")}: only one runs at a time.`,
+        )
+      : "";
+    return el(
+      "div",
+      { class: "app-row" },
+      el("span", { class: `dot inline ${starting ? "warm" : svc.running ? "on" : ""}` }),
+      el("span", { class: "app-name" }, svc.name, el("span", { class: "small muted" }, ` ${state}`), shares),
+      btn,
+    );
   }
 
   setPending(id, what) {
     this.appPending = this.appPending || {};
-    if (what) this.appPending[id] = what; else delete this.appPending[id];
+    if (what) this.appPending[id] = what;
+    else delete this.appPending[id];
   }
 
   async startApp(btn, svc) {
@@ -258,9 +415,11 @@ class PcCard {
     const bumped = (svc.conflicts || []).filter((n) => live.has(n));
     if (bumped.length) {
       const names = bumped.join(" and ");
-      const ok = await confirmBox(`Switch to ${svc.name}?`,
+      const ok = await confirmBox(
+        `Switch to ${svc.name}?`,
         `${names} will be stopped first, because they share the graphics card. Anything ${names} is doing right now gets cut off.`,
-        `Stop ${names}, start ${svc.name}`);
+        `Stop ${names}, start ${svc.name}`,
+      );
       if (!ok) return;
     }
     this.appMsg.replaceChildren();
@@ -268,11 +427,16 @@ class PcCard {
     await busy(btn, async () => {
       const r = await api(`${this.base}/apps/start`, { app: svc.id });
       report(r, `${svc.name} started.`);
-      if (r.log && r.log.length) {
-        this.appMsg.replaceChildren(el("div", { class: "panel" },
-          el("p", { class: "verdict bad" }, `${svc.name} didn't stay running. Last lines it printed:`),
-          el("pre", { class: "tail" }, r.log.join("\n")),
-          el("button", { class: "btn wide", onclick: () => this.appMsg.replaceChildren() }, "Hide")));
+      if (r.log?.length) {
+        this.appMsg.replaceChildren(
+          el(
+            "div",
+            { class: "panel" },
+            el("p", { class: "verdict bad" }, `${svc.name} didn't stay running. Last lines it printed:`),
+            el("pre", { class: "tail" }, r.log.join("\n")),
+            el("button", { class: "btn wide", onclick: () => this.appMsg.replaceChildren() }, "Hide"),
+          ),
+        );
       }
     });
     this.setPending(svc.id, null);
@@ -280,8 +444,11 @@ class PcCard {
   }
 
   async stopApp(btn, svc) {
-    const ok = await confirmBox(`Stop ${svc.name}?`,
-      "Anything it's in the middle of (an image, a reply) gets cut off.", "Stop");
+    const ok = await confirmBox(
+      `Stop ${svc.name}?`,
+      "Anything it's in the middle of (an image, a reply) gets cut off.",
+      "Stop",
+    );
     if (!ok) return;
     this.setPending(svc.id, "stop");
     await busy(btn, async () => report(await api(`${this.base}/apps/stop`, { app: svc.id }), `${svc.name} stopped.`));
@@ -291,12 +458,21 @@ class PcCard {
 
   showAppHelp(svc) {
     const kobold = /kobold/i.test(svc.name);
-    this.appMsg.replaceChildren(el("div", { class: "panel" },
-      el("p", { class: "verdict bad" }, `${this.pc.name} doesn't know how to start ${svc.name} yet.`),
-      el("p", { class: "small" }, kobold
-        ? "On the PC, open Kobold, pick your model and settings, click Save Config (save it next to the koboldcpp file), then Launch. After that the Start button works."
-        : `Start ${svc.name} once on the PC the way you normally do. The PC remembers how within a minute, and then this button turns into Start.`),
-      el("button", { class: "btn wide", onclick: () => this.appMsg.replaceChildren() }, "Got it")));
+    this.appMsg.replaceChildren(
+      el(
+        "div",
+        { class: "panel" },
+        el("p", { class: "verdict bad" }, `${this.pc.name} doesn't know how to start ${svc.name} yet.`),
+        el(
+          "p",
+          { class: "small" },
+          kobold
+            ? "On the PC, open Kobold, pick your model and settings, click Save Config (save it next to the koboldcpp file), then Launch. After that the Start button works."
+            : `Start ${svc.name} once on the PC the way you normally do. The PC remembers how within a minute, and then this button turns into Start.`,
+        ),
+        el("button", { class: "btn wide", onclick: () => this.appMsg.replaceChildren() }, "Got it"),
+      ),
+    );
   }
 
   async wake(btn) {
@@ -319,7 +495,10 @@ class PcCard {
         toast(`${this.pc.name} is awake.`);
       } else if (Date.now() > until) {
         clearInterval(this.wakeTimer);
-        toast(`${this.pc.name} hasn't answered after 2 minutes. It may still be starting, or wake-on-LAN isn't on.`, true);
+        toast(
+          `${this.pc.name} hasn't answered after 2 minutes. It may still be starting, or wake-on-LAN isn't on.`,
+          true,
+        );
       } else {
         this.sub.textContent = "Waking up… (this can take a minute)";
       }
@@ -333,46 +512,95 @@ class PcCard {
   }
 
   showScreens(sc) {
-    if (!sc) {  // agent from before this feature
-      this.screenLine.replaceChildren(el("span", { class: "small muted" },
-        "Screens: unknown (update this PC's agent to see this)"));
+    if (!sc) {
+      // agent from before this feature
+      this.screenLine.replaceChildren(
+        el("span", { class: "small muted" }, "Screens: unknown (update this PC's agent to see this)"),
+      );
       return;
     }
     const list = sc.screens || [];
     const onCount = list.filter((x) => x.on).length;
     let icon, text, cls;
-    if (sc.state === "on") { icon = "💡"; text = list.length > 1 ? `Screens are ON (all ${list.length})` : "Screen is ON"; cls = "lit"; }
-    else if (sc.state === "off") { icon = "🌙"; text = list.length > 1 ? `Screens are OFF (all ${list.length})` : "Screen is OFF"; cls = "dark"; }
-    else if (sc.state === "some") { icon = "💡"; text = `${onCount} of ${list.length} screens ON`; cls = "lit"; }
-    else { icon = "❔"; text = "Screens: can't tell"; cls = "unknown"; }
-    const detail = sc.state === "some" ? list.map((x) => `${x.name} ${x.on ? "on" : "off"}`).join(", ")
-      : sc.state === "unknown" ? (sc.message || "") : "";
-    this.screenLine.replaceChildren(el("div", { class: "screen-state " + cls },
-      el("span", { "aria-hidden": "true" }, icon), " ", el("b", {}, text),
-      detail ? el("span", { class: "small muted" }, " · " + detail) : ""));
+    if (sc.state === "on") {
+      icon = "💡";
+      text = list.length > 1 ? `Screens are ON (all ${list.length})` : "Screen is ON";
+      cls = "lit";
+    } else if (sc.state === "off") {
+      icon = "🌙";
+      text = list.length > 1 ? `Screens are OFF (all ${list.length})` : "Screen is OFF";
+      cls = "dark";
+    } else if (sc.state === "some") {
+      icon = "💡";
+      text = `${onCount} of ${list.length} screens ON`;
+      cls = "lit";
+    } else {
+      icon = "❔";
+      text = "Screens: can't tell";
+      cls = "unknown";
+    }
+    const detail =
+      sc.state === "some"
+        ? list.map((x) => `${x.name} ${x.on ? "on" : "off"}`).join(", ")
+        : sc.state === "unknown"
+          ? sc.message || ""
+          : "";
+    this.screenLine.replaceChildren(
+      el(
+        "div",
+        { class: `screen-state ${cls}` },
+        el("span", { "aria-hidden": "true" }, icon),
+        " ",
+        el("b", {}, text),
+        detail ? el("span", { class: "small muted" }, ` · ${detail}`) : "",
+      ),
+    );
   }
 
   showTimer(t) {
     clearInterval(this.tick);
-    if (t === undefined) { this.timerBox.replaceChildren(); return; }
-    if (t && t.active) {
+    if (t === undefined) {
+      this.timerBox.replaceChildren();
+      return;
+    }
+    if (t?.active) {
       const due = Date.now() + t.seconds_left * 1000;
       const left = el("b", {}, fmtLeft(t.seconds_left));
       this.tick = setInterval(() => {
         const s = (due - Date.now()) / 1000;
         left.textContent = fmtLeft(s);
-        if (s <= 0) { clearInterval(this.tick); setTimeout(() => this.refresh(), 3000); }
+        if (s <= 0) {
+          clearInterval(this.tick);
+          setTimeout(() => this.refresh(), 3000);
+        }
       }, 1000);
-      this.timerBox.replaceChildren(el("div", { class: "timer-run" },
-        el("span", {}, "⏲️ Screens off in ", left),
-        el("button", { class: "btn mini-wide", onclick: (e) => this.setTimer(e.currentTarget, null) }, "Cancel")));
+      this.timerBox.replaceChildren(
+        el(
+          "div",
+          { class: "timer-run" },
+          el("span", {}, "⏲️ Screens off in ", left),
+          el("button", { class: "btn mini-wide", onclick: (e) => this.setTimer(e.currentTarget, null) }, "Cancel"),
+        ),
+      );
       return;
     }
-    const open = this.timerDetails && this.timerDetails.open;
-    this.timerDetails = el("details", { class: "inner timer", open },
+    const open = this.timerDetails?.open;
+    this.timerDetails = el(
+      "details",
+      { class: "inner timer", open },
       el("summary", {}, "⏲️ Screens off later…"),
-      el("div", { class: "presets" }, TIMER_PRESETS.map((m) =>
-        el("button", { class: "btn", onclick: (e) => this.setTimer(e.currentTarget, m) }, m >= 60 ? `${m / 60} hr` : `${m} min`))));
+      el(
+        "div",
+        { class: "presets" },
+        TIMER_PRESETS.map((m) =>
+          el(
+            "button",
+            { class: "btn", onclick: (e) => this.setTimer(e.currentTarget, m) },
+            m >= 60 ? `${m / 60} hr` : `${m} min`,
+          ),
+        ),
+      ),
+    );
     this.timerBox.replaceChildren(this.timerDetails);
   }
 
@@ -387,21 +615,39 @@ class PcCard {
   blockerRow(i) {
     const actions = [];
     if (!i.harmless) {
-      if (i.can_pause) actions.push(el("button", { class: "btn", onclick: (e) => this.blockerAct(e.currentTarget, i, "pause") }, "Pause video"));
-      if (i.can_close) actions.push(el("button", { class: "btn danger", onclick: (e) => this.blockerAct(e.currentTarget, i, "close") }, i.close_label || "Close it"));
+      if (i.can_pause)
+        actions.push(
+          el("button", { class: "btn", onclick: (e) => this.blockerAct(e.currentTarget, i, "pause") }, "Pause video"),
+        );
+      if (i.can_close)
+        actions.push(
+          el(
+            "button",
+            { class: "btn danger", onclick: (e) => this.blockerAct(e.currentTarget, i, "close") },
+            i.close_label || "Close it",
+          ),
+        );
     }
-    return el("div", { class: "item" + (i.harmless ? " harmless" : "") },
+    return el(
+      "div",
+      { class: `item${i.harmless ? " harmless" : ""}` },
       el("b", {}, `${i.who}${i.why ? ` (${i.why})` : ""}`),
       el("span", { class: "small" }, i.what_plain || i.what || ""),
       i.source === "kde" ? el("span", { class: "small muted" }, " · KDE") : "",
       actions.length ? el("div", { class: "row tight" }, actions) : "",
-      !i.harmless && !i.can_close && i.close_note ? el("p", { class: "small muted note" }, "Can't close: " + i.close_note) : "");
+      !i.harmless && !i.can_close && i.close_note
+        ? el("p", { class: "small muted note" }, `Can't close: ${i.close_note}`)
+        : "",
+    );
   }
 
   async blockerAct(btn, item, action) {
     if (action === "close") {
-      const ok = await confirmBox(`${item.close_label || "Close it"}?`, item.close_warning || "Anything unsaved in it is lost.",
-        item.close_label || "Close it");
+      const ok = await confirmBox(
+        `${item.close_label || "Close it"}?`,
+        item.close_warning || "Anything unsaved in it is lost.",
+        item.close_label || "Close it",
+      );
       if (!ok) return;
     }
     await busy(btn, async () => report(await api(`${this.base}/blockers/act`, { key: item.key, action }), "Done."));
@@ -416,13 +662,33 @@ class PcCard {
       const real = items.filter((i) => !i.harmless);
       const harmless = items.filter((i) => i.harmless);
       const row = (i) => this.blockerRow(i);
-      this.blockersBody.replaceChildren(el("div", { class: "panel" },
-        el("p", { class: "verdict " + (r.screen_off_blocked ? "bad" : "good") },
-          r.summary || (r.screen_off_blocked ? "Something is keeping the screen on." : "Nothing is blocking the screen from turning off.")),
-        real.map(row),
-        harmless.length ? el("details", {}, el("summary", { class: "small muted" }, `${harmless.length} harmless system item(s)`), harmless.map(row)) : "",
-        (r.errors || []).length ? el("p", { class: "small muted" }, "Couldn't check everything: " + r.errors.join("; ")) : "",
-        el("button", { class: "btn wide", onclick: () => this.blockersBody.replaceChildren() }, "Hide")));
+      this.blockersBody.replaceChildren(
+        el(
+          "div",
+          { class: "panel" },
+          el(
+            "p",
+            { class: `verdict ${r.screen_off_blocked ? "bad" : "good"}` },
+            r.summary ||
+              (r.screen_off_blocked
+                ? "Something is keeping the screen on."
+                : "Nothing is blocking the screen from turning off."),
+          ),
+          real.map(row),
+          harmless.length
+            ? el(
+                "details",
+                {},
+                el("summary", { class: "small muted" }, `${harmless.length} harmless system item(s)`),
+                harmless.map(row),
+              )
+            : "",
+          (r.errors || []).length
+            ? el("p", { class: "small muted" }, `Couldn't check everything: ${r.errors.join("; ")}`)
+            : "",
+          el("button", { class: "btn wide", onclick: () => this.blockersBody.replaceChildren() }, "Hide"),
+        ),
+      );
     };
     return btn ? busy(btn, run) : run();
   }
@@ -434,44 +700,92 @@ class PcCard {
       return;
     }
     const folders = r.folders || [];
-    const select = el("select", { "aria-label": "Project folder" },
-      folders.length ? folders.map((f) => el("option", { value: f.path }, f.name)) : el("option", { value: "" }, "No folders found"));
-    const start = el("button", { class: "btn primary wide", disabled: !folders.length,
-      onclick: (e) => this.startRc(e.currentTarget, select.value) }, "Start Remote Control here");
+    const select = el(
+      "select",
+      { "aria-label": "Project folder" },
+      folders.length
+        ? folders.map((f) => el("option", { value: f.path }, f.name))
+        : el("option", { value: "" }, "No folders found"),
+    );
+    const start = el(
+      "button",
+      {
+        class: "btn primary wide",
+        disabled: !folders.length,
+        onclick: (e) => this.startRc(e.currentTarget, select.value),
+      },
+      "Start Remote Control here",
+    );
     this.rcResult = el("div");
     const live = (r.sessions || []).filter((s) => s.state !== "exited");
     this.rcBody.replaceChildren(
       el("p", { class: "muted small" }, "Pick a project folder, then open the link in the Claude app."),
-      select, el("div", { class: "row" }, start), this.rcResult,
+      select,
+      el("div", { class: "row" }, start),
+      this.rcResult,
       live.length ? el("p", { class: "small muted" }, "Running now:") : "",
-      ...live.map((s) => this.sessionBox(s)));
+      ...live.map((s) => this.sessionBox(s)),
+    );
   }
 
   sessionBox(s) {
     const folder = (s.folder || "").split("/").filter(Boolean).pop() || s.id;
-    return el("div", { class: "session" },
-      el("b", {}, folder), el("span", { class: "small muted" }, ` · ${s.state}`),
-      el("div", { class: "row" },
+    return el(
+      "div",
+      { class: "session" },
+      el("b", {}, folder),
+      el("span", { class: "small muted" }, ` · ${s.state}`),
+      el(
+        "div",
+        { class: "row" },
         s.url ? el("a", { class: "btn link", href: s.url, target: "_blank", rel: "noopener" }, "Open in Claude") : "",
-        el("button", { class: "btn", onclick: (e) => this.stopRc(e.currentTarget, s.id) }, "Stop")),
-      !s.url && (s.output_tail || []).length ? el("pre", { class: "tail" }, s.output_tail.slice(-6).join("\n")) : "");
+        el("button", { class: "btn", onclick: (e) => this.stopRc(e.currentTarget, s.id) }, "Stop"),
+      ),
+      !s.url && (s.output_tail || []).length ? el("pre", { class: "tail" }, s.output_tail.slice(-6).join("\n")) : "",
+    );
   }
 
   async startRc(btn, folder) {
     if (!folder) return;
-    this.rcResult.replaceChildren(el("p", { class: "small muted" }, "Starting Claude… this can take up to 30 seconds."));
+    this.rcResult.replaceChildren(
+      el("p", { class: "small muted" }, "Starting Claude… this can take up to 30 seconds."),
+    );
     await busy(btn, async () => {
       const r = await api(`${this.base}/rc/start`, { folder });
       report(r, r.ok === false ? "Couldn't start." : "Started.");
       await this.loadRc();
-      if (r.session && r.session.url) {
-        this.rcResult.replaceChildren(el("div", { class: "panel" },
-          el("p", { class: "verdict good" }, "Ready! Tap to open:"),
-          el("a", { class: "btn link wide", href: r.session.url, target: "_blank", rel: "noopener" }, "Open in Claude"),
-          el("button", { class: "btn wide", style: "margin-top:8px",
-            onclick: () => navigator.clipboard?.writeText(r.session.url).then(() => toast("Link copied.")) }, "Copy link")));
+      if (r.session?.url) {
+        this.rcResult.replaceChildren(
+          el(
+            "div",
+            { class: "panel" },
+            el("p", { class: "verdict good" }, "Ready! Tap to open:"),
+            el(
+              "a",
+              { class: "btn link wide", href: r.session.url, target: "_blank", rel: "noopener" },
+              "Open in Claude",
+            ),
+            el(
+              "button",
+              {
+                class: "btn wide",
+                style: "margin-top:8px",
+                onclick: () =>
+                  navigator.clipboard
+                    ? navigator.clipboard.writeText(r.session.url).then(
+                        () => toast("Link copied."),
+                        () => toast("Couldn't copy. Long-press Open in Claude instead.", true),
+                      )
+                    : toast("Couldn't copy. Long-press Open in Claude instead.", true),
+              },
+              "Copy link",
+            ),
+          ),
+        );
       } else if (r.ok !== false) {
-        this.rcResult.replaceChildren(el("p", { class: "small muted" }, "No link yet. Close and reopen this section in a few seconds."));
+        this.rcResult.replaceChildren(
+          el("p", { class: "small muted" }, "No link yet. Close and reopen this section in a few seconds."),
+        );
       }
     });
   }
@@ -485,11 +799,16 @@ class PcCard {
 
   async power(btn, action) {
     const name = this.pc.name;
-    const words = action === "reboot"
-      ? [`Restart ${name}?`, `${name} will restart in a few seconds. Unsaved work will be lost.`, "Restart"]
-      : [`Shut down ${name}?`, this.pc.can_wake
-          ? `${name} will turn off. You can turn it back on with the Wake button here.`
-          : `${name} will turn off. You'll need to press its power button to turn it back on.`, "Shut down"];
+    const words =
+      action === "reboot"
+        ? [`Restart ${name}?`, `${name} will restart in a few seconds. Unsaved work will be lost.`, "Restart"]
+        : [
+            `Shut down ${name}?`,
+            this.pc.can_wake
+              ? `${name} will turn off. You can turn it back on with the Wake button here.`
+              : `${name} will turn off. You'll need to press its power button to turn it back on.`,
+            "Shut down",
+          ];
     if (!(await confirmBox(...words))) return;
     await busy(btn, async () => report(await api(`${this.base}/power`, { action, confirm: true }), "Done."));
     setTimeout(() => this.refresh(), 8000);
@@ -510,9 +829,14 @@ const SIZES = [
   ["custom", "Custom…"],
 ];
 const GEN_KEY = "pcc-generate";
+const JOB_GIVE_UP_MS = 3 * 60000;
 
 function loadSaved() {
-  try { return JSON.parse(localStorage.getItem(GEN_KEY)) || {}; } catch { return {}; }
+  try {
+    return JSON.parse(localStorage.getItem(GEN_KEY)) || {};
+  } catch {
+    return {};
+  }
 }
 function savePart(part) {
   localStorage.setItem(GEN_KEY, JSON.stringify({ ...loadSaved(), ...part }));
@@ -529,13 +853,27 @@ class GenerateCard {
     this.build(saved);
   }
 
-  get base() { return `/api/pcs/${encodeURIComponent(this.pcId)}/comfy`; }
-  get pcName() { return (this.pcs.find((p) => p.id === this.pcId) || {}).name || "PC"; }
+  get base() {
+    return `/api/pcs/${encodeURIComponent(this.pcId)}/comfy`;
+  }
+  get pcName() {
+    return this.pcs.find((p) => p.id === this.pcId)?.name || "PC";
+  }
 
   build(saved) {
-    this.pcSelect = el("select", { "aria-label": "Which PC", class: "pc-pick",
-      onchange: () => { this.pcId = this.pcSelect.value; savePart({ pc: this.pcId }); this.load(); } },
-      this.pcs.map((p) => el("option", { value: p.id, selected: p.id === this.pcId }, p.name)));
+    this.pcSelect = el(
+      "select",
+      {
+        "aria-label": "Which PC",
+        class: "pc-pick",
+        onchange: () => {
+          this.pcId = this.pcSelect.value;
+          savePart({ pc: this.pcId });
+          this.load();
+        },
+      },
+      this.pcs.map((p) => el("option", { value: p.id, selected: p.id === this.pcId }, p.name)),
+    );
     if (this.pcs.length < 2) this.pcSelect.hidden = true;
 
     this.status = el("div", { class: "sub" }, "Checking ComfyUI…");
@@ -543,40 +881,116 @@ class GenerateCard {
     this.wfNote = el("p", { class: "small warn-text", hidden: true });
     this.prompt = el("textarea", { rows: 4, placeholder: "Describe the image…", "aria-label": "Prompt" });
     this.prompt.value = saved.prompt || "";
-    this.negative = el("textarea", { rows: 2, placeholder: "Things to avoid (optional)", "aria-label": "Negative prompt" });
+    this.negative = el("textarea", {
+      rows: 2,
+      placeholder: "Things to avoid (optional)",
+      "aria-label": "Negative prompt",
+    });
     this.negative.value = saved.negative || "";
-    this.negWrap = el("label", { class: "field" }, el("span", { class: "small muted" }, "Negative prompt"), this.negative);
+    this.negWrap = el(
+      "label",
+      { class: "field" },
+      el("span", { class: "small muted" }, "Negative prompt"),
+      this.negative,
+    );
 
-    this.size = el("select", { "aria-label": "Size", onchange: () => this.sizeChanged() },
-      SIZES.map(([v, label]) => el("option", { value: v, selected: v === (saved.size || "workflow") }, label)));
-    this.w = el("input", { type: "number", inputmode: "numeric", min: 64, max: 4096, step: 8, value: saved.w || 1024, "aria-label": "Width" });
-    this.h = el("input", { type: "number", inputmode: "numeric", min: 64, max: 4096, step: 8, value: saved.h || 1024, "aria-label": "Height" });
+    this.size = el(
+      "select",
+      { "aria-label": "Size", onchange: () => this.sizeChanged() },
+      SIZES.map(([v, label]) => el("option", { value: v, selected: v === (saved.size || "workflow") }, label)),
+    );
+    this.w = el("input", {
+      type: "number",
+      inputmode: "numeric",
+      min: 64,
+      max: 4096,
+      step: 8,
+      value: saved.w || 1024,
+      "aria-label": "Width",
+    });
+    this.h = el("input", {
+      type: "number",
+      inputmode: "numeric",
+      min: 64,
+      max: 4096,
+      step: 8,
+      value: saved.h || 1024,
+      "aria-label": "Height",
+    });
     this.custom = el("div", { class: "row tight" }, this.w, el("span", { class: "x" }, "×"), this.h);
-    this.sizeWrap = el("label", { class: "field" }, el("span", { class: "small muted" }, "Size"), this.size, this.custom);
+    this.sizeWrap = el(
+      "label",
+      { class: "field" },
+      el("span", { class: "small muted" }, "Size"),
+      this.size,
+      this.custom,
+    );
 
-    this.seed = el("input", { type: "number", inputmode: "numeric", min: 0, placeholder: "Random every time", "aria-label": "Seed" });
+    this.seed = el("input", {
+      type: "number",
+      inputmode: "numeric",
+      min: 0,
+      placeholder: "Random every time",
+      "aria-label": "Seed",
+    });
     this.seed.value = saved.seed ?? "";
-    const dice = el("button", { type: "button", class: "btn mini", "aria-label": "Random seed",
-      onclick: () => { this.seed.value = ""; toast("Seed: random every time."); } }, "🎲");
-    this.seedWrap = el("label", { class: "field" }, el("span", { class: "small muted" }, "Seed (blank = random)"),
-      el("div", { class: "row tight" }, this.seed, dice));
+    const dice = el(
+      "button",
+      {
+        type: "button",
+        class: "btn mini",
+        "aria-label": "Random seed",
+        onclick: () => {
+          this.seed.value = "";
+          toast("Seed: random every time.");
+        },
+      },
+      "🎲",
+    );
+    this.seedWrap = el(
+      "label",
+      { class: "field" },
+      el("span", { class: "small muted" }, "Seed (blank = random)"),
+      el("div", { class: "row tight" }, this.seed, dice),
+    );
 
-    const more = el("details", { class: "inner", open: !!saved.moreOpen,
-      ontoggle: (e) => savePart({ moreOpen: e.currentTarget.open }) },
-      el("summary", {}, "More options"), this.negWrap, this.sizeWrap, this.seedWrap);
+    const more = el(
+      "details",
+      { class: "inner", open: !!saved.moreOpen, ontoggle: (e) => savePart({ moreOpen: e.currentTarget.open }) },
+      el("summary", {}, "More options"),
+      this.negWrap,
+      this.sizeWrap,
+      this.seedWrap,
+    );
 
-    this.goBtn = el("button", { class: "btn primary wide", onclick: (e) => this.generate(e.currentTarget) }, "✨ Generate");
+    this.goBtn = el(
+      "button",
+      { class: "btn primary wide", onclick: (e) => this.generate(e.currentTarget) },
+      "✨ Generate",
+    );
     this.progress = el("div");
     this.result = el("div");
-    this.form = el("div", {},
-      el("label", { class: "field" }, el("span", { class: "small muted" }, "Workflow"), this.wfSelect), this.wfNote,
+    this.form = el(
+      "div",
+      {},
+      el("label", { class: "field" }, el("span", { class: "small muted" }, "Workflow"), this.wfSelect),
+      this.wfNote,
       el("label", { class: "field" }, el("span", { class: "small muted" }, "Prompt"), this.prompt),
-      more, el("div", { class: "row" }, this.goBtn));
+      more,
+      el("div", { class: "row" }, this.goBtn),
+    );
     this.help = el("div");
 
-    this.root = el("section", { class: "card gen" },
+    this.root = el(
+      "section",
+      { class: "card gen" },
       el("div", { class: "card-head" }, el("h2", {}, "🎨 Generate"), this.pcSelect),
-      this.status, this.help, this.form, this.progress, this.result);
+      this.status,
+      this.help,
+      this.form,
+      this.progress,
+      this.result,
+    );
     this.sizeChanged();
   }
 
@@ -594,25 +1008,43 @@ class GenerateCard {
       this.form.hidden = true;
       return;
     }
-    this.status.replaceChildren(el("span", { class: "dot inline " + (r.online ? "on" : "off") }),
-      r.online ? `ComfyUI is running on ${this.pcName}` : `ComfyUI isn't running on ${this.pcName}. Start it, then tap ↻.`);
+    this.status.replaceChildren(
+      el("span", { class: `dot inline ${r.online ? "on" : "off"}` }),
+      r.online
+        ? `ComfyUI is running on ${this.pcName}`
+        : `ComfyUI isn't running on ${this.pcName}. Start it, then tap ↻.`,
+    );
     this.workflows = r.workflows || [];
     const usable = this.workflows.filter((w) => w.ok);
     if (!usable.length) {
       this.form.hidden = true;
-      this.help.replaceChildren(el("div", { class: "panel" },
-        el("p", { class: "verdict bad" }, "No workflows yet"),
-        el("p", { class: "small" }, "In ComfyUI on this PC: open a workflow you like, then ",
-          el("b", {}, "menu › File › Export (API)"), ". Move the saved .json file into this folder:"),
-        el("pre", { class: "tail" }, (r.folders || [])[0] || "~/ComfyUI Phone Workflows"),
-        el("p", { class: "small muted" }, "Then tap ↻ at the top."),
-        ...this.workflows.filter((w) => !w.ok).map((w) => el("p", { class: "small warn-text" }, `${w.file}: ${w.problem}`))));
+      this.help.replaceChildren(
+        el(
+          "div",
+          { class: "panel" },
+          el("p", { class: "verdict bad" }, "No workflows yet"),
+          el(
+            "p",
+            { class: "small" },
+            "In ComfyUI on this PC: open a workflow you like, then ",
+            el("b", {}, "menu › File › Export (API)"),
+            ". Move the saved .json file into this folder:",
+          ),
+          el("pre", { class: "tail" }, (r.folders || [])[0] || "~/ComfyUI Phone Workflows"),
+          el("p", { class: "small muted" }, "Then tap ↻ at the top."),
+          ...this.workflows
+            .filter((w) => !w.ok)
+            .map((w) => el("p", { class: "small warn-text" }, `${w.file}: ${w.problem}`)),
+        ),
+      );
       return;
     }
     this.form.hidden = false;
     const saved = loadSaved();
     const keep = this.wfSelect.value || saved.workflow;
-    this.wfSelect.replaceChildren(...usable.map((w) => el("option", { value: w.name, selected: w.name === keep }, w.name)));
+    this.wfSelect.replaceChildren(
+      ...usable.map((w) => el("option", { value: w.name, selected: w.name === keep }, w.name)),
+    );
     this.pickWorkflow(false);
     this.resume();
   }
@@ -638,8 +1070,10 @@ class GenerateCard {
     const body = { workflow: this.wfSelect.value, prompt: this.prompt.value };
     if (w.has_negative) body.negative = this.negative.value;
     if (w.has_size && this.size.value !== "workflow") {
-      const [wd, ht] = this.size.value === "custom" ? [+this.w.value, +this.h.value] : this.size.value.split("x").map(Number);
-      body.width = wd; body.height = ht;
+      const [wd, ht] =
+        this.size.value === "custom" ? [+this.w.value, +this.h.value] : this.size.value.split("x").map(Number);
+      body.width = wd;
+      body.height = ht;
     }
     if (w.has_seed && this.seed.value !== "") body.seed = Math.max(0, Math.floor(+this.seed.value));
     return body;
@@ -650,7 +1084,13 @@ class GenerateCard {
     if (!body.workflow) return;
     if (body.width && (!(body.width >= 64 && body.width <= 4096) || !(body.height >= 64 && body.height <= 4096)))
       return toast("Size must be between 64 and 4096.", true);
-    savePart({ prompt: this.prompt.value, negative: this.negative.value, seed: this.seed.value, w: this.w.value, h: this.h.value });
+    savePart({
+      prompt: this.prompt.value,
+      negative: this.negative.value,
+      seed: this.seed.value,
+      w: this.w.value,
+      h: this.h.value,
+    });
     const r = await busy(btn, () => api(`${this.base}/generate`, body));
     if (!r) return;
     if (r.ok === false) return report(r);
@@ -661,7 +1101,8 @@ class GenerateCard {
 
   resume() {
     const job = loadSaved().job;
-    if (job && job.pc === this.pcId && !this.pollTimer && Date.now() - job.started < 6 * 3600e3) this.track(job.id, job.seed);
+    if (job && job.pc === this.pcId && !this.pollTimer && Date.now() - job.started < 6 * 3600e3)
+      this.track(job.id, job.seed);
   }
 
   track(id, seed) {
@@ -673,10 +1114,20 @@ class GenerateCard {
     const cancel = el("button", { class: "btn", onclick: (e) => this.cancel(e.currentTarget, base, id) }, "Cancel");
     this.progress.replaceChildren(el("div", { class: "panel" }, label, bar, el("div", { class: "row" }, cancel)));
     const t0 = Date.now();
+    let lastGood = Date.now();
     const tick = async () => {
       const r = await api(`${base}/jobs/${encodeURIComponent(id)}`);
       const secs = Math.round((Date.now() - t0) / 1000);
       if (r.ok === false) {
+        // A lost phone connection is worth waiting out (the job keeps running on the PC).
+        // A PC or ComfyUI that keeps failing for 3 minutes (stopped, swapped for Kobold) isn't coming back by itself.
+        if (!r.unreachable && Date.now() - lastGood > JOB_GIVE_UP_MS) {
+          return this.finish(
+            { state: "error", message: `${r.message} Gave up waiting for this image. Start ComfyUI and try again.` },
+            seed,
+            base,
+          );
+        }
         label.textContent = `${r.message} Still trying…`;
       } else if (r.state === "queued") {
         label.textContent = r.ahead ? `Waiting in line (${r.ahead} ahead)…` : "Starting…";
@@ -692,6 +1143,7 @@ class GenerateCard {
       } else {
         return this.finish(r, seed, base);
       }
+      if (r.ok !== false) lastGood = Date.now();
       this.pollTimer = setTimeout(tick, document.hidden ? 4000 : 1000);
     };
     tick();
@@ -703,23 +1155,60 @@ class GenerateCard {
     this.progress.replaceChildren();
     savePart({ job: null });
     if (r.state !== "done") {
-      this.result.replaceChildren(el("div", { class: "panel" }, el("p", { class: "verdict bad" }, r.message || "Something went wrong.")));
+      this.result.replaceChildren(
+        el("div", { class: "panel" }, el("p", { class: "verdict bad" }, r.message || "Something went wrong.")),
+      );
       return;
     }
     const usedSeed = r.seed ?? seed;
     const imgs = (r.images || []).map((im) => {
-      const q = new URLSearchParams({ filename: im.filename, subfolder: im.subfolder || "", type: im.type || "output" });
+      const q = new URLSearchParams({
+        filename: im.filename,
+        subfolder: im.subfolder || "",
+        type: im.type || "output",
+      });
       const src = `${base}/image?${q}`;
       const save = el("a", { class: "btn link", href: `${src}&download=1`, download: im.filename }, "💾 Save image");
-      const share = navigator.canShare ? el("button", { class: "btn", onclick: (e) => this.share(e.currentTarget, src, im.filename) }, "Share") : "";
-      return el("div", { class: "gen-result" },
-        el("a", { href: src, target: "_blank", rel: "noopener" }, el("img", { src, alt: "Generated image", loading: "lazy" })),
-        el("div", { class: "row" }, save, share));
+      const share = navigator.canShare
+        ? el("button", { class: "btn", onclick: (e) => this.share(e.currentTarget, src, im.filename) }, "Share")
+        : "";
+      return el(
+        "div",
+        { class: "gen-result" },
+        el(
+          "a",
+          { href: src, target: "_blank", rel: "noopener" },
+          el("img", { src, alt: "Generated image", loading: "lazy" }),
+        ),
+        el("div", { class: "row" }, save, share),
+      );
     });
-    this.result.replaceChildren(el("div", { class: "panel" },
-      el("p", { class: "verdict good" }, "Done!"), ...imgs,
-      usedSeed != null ? el("p", { class: "small muted" }, `Seed ${usedSeed} `,
-        el("button", { class: "linkish", onclick: () => { this.seed.value = usedSeed; toast("Seed kept. Change the prompt and generate again."); } }, "Keep this seed")) : ""));
+    this.result.replaceChildren(
+      el(
+        "div",
+        { class: "panel" },
+        el("p", { class: "verdict good" }, "Done!"),
+        ...imgs,
+        usedSeed != null
+          ? el(
+              "p",
+              { class: "small muted" },
+              `Seed ${usedSeed} `,
+              el(
+                "button",
+                {
+                  class: "linkish",
+                  onclick: () => {
+                    this.seed.value = usedSeed;
+                    toast("Seed kept. Change the prompt and generate again.");
+                  },
+                },
+                "Keep this seed",
+              ),
+            )
+          : "",
+      ),
+    );
     toast("Image ready.");
   }
 
@@ -754,19 +1243,51 @@ async function init() {
   const r = await api("/api/pcs");
   const probs = $("#problems");
   probs.replaceChildren(...(r.problems || []).map((p) => el("div", { class: "problem" }, p)));
-  if (r.ok === false) probs.append(el("div", { class: "problem" }, r.message));
+  if (r.ok === false) {
+    // Opened while offline (or the home lab is restarting): say so, and let ↻ or coming back try again.
+    $("#pcs").replaceChildren(
+      el(
+        "div",
+        { class: "card center" },
+        el("p", {}, r.unreachable ? "Can't reach the control page right now." : r.message),
+        el("p", { class: "small muted" }, "Check that Tailscale is on and the home lab is running."),
+        el("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, startOnce) }, "Try again"),
+      ),
+    );
+    return;
+  }
   cards = (r.pcs || []).map((pc) => new PcCard(pc));
   $("#pcs").replaceChildren(...cards.map((c) => c.root));
-  if (!cards.length && r.ok !== false) $("#pcs").append(el("p", { class: "muted center" }, "No PCs set up yet."));
-  if (r.pcs && r.pcs.length) {
+  if (!cards.length)
+    $("#pcs").append(
+      el("p", { class: "muted center" }, "No PCs set up yet. Add PC1_NAME, PC1_URL and PC1_TOKEN in the app settings."),
+    );
+  if (r.pcs?.length) {
     gen = new GenerateCard(r.pcs);
     $("#pcs").append(gen.root);
     gen.load();
   }
+  started = true;
   refreshAll();
 }
 
-$("#refresh").addEventListener("click", (e) => busy(e.currentTarget, () => Promise.all([refreshAll(), gen && gen.load()])));
-setInterval(() => { if (!document.hidden) refreshAll(); }, REFRESH_MS);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshAll(); });
-init();
+let started = false; // true once the PC list has loaded
+let starting = null; // the init() in progress, so retries don't stack up
+function startOnce() {
+  starting ??= init().finally(() => {
+    starting = null;
+  });
+  return starting;
+}
+function refreshOrStart(full = false) {
+  if (!started) return startOnce();
+  return full ? Promise.all([refreshAll(), gen?.load()]) : refreshAll();
+}
+$("#refresh").addEventListener("click", (e) => busy(e.currentTarget, () => refreshOrStart(true)));
+setInterval(() => {
+  if (!document.hidden) refreshOrStart();
+}, REFRESH_MS);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshOrStart();
+});
+startOnce();

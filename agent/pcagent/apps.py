@@ -39,18 +39,66 @@ SHELLS = {"bash", "sh", "zsh", "fish", "dash"}
 RUNTIMES = {"bun", "node", "npm", "npx", "uv", "python", "python3", "conda", "micromamba"}
 # Never treat these as part of an app: terminals, multiplexers, session managers, launchers.
 STOP_AT = {
-    "systemd", "init", "konsole", "yakuake", "kitty", "alacritty", "foot", "wezterm", "wezterm-gui",
-    "gnome-terminal-server", "xterm", "ghostty", "tmux", "tmux: server", "screen", "sudo", "su", "sshd",
-    "plasmashell", "krunner", "kwin_wayland", "startplasma-wayland", "kded6", "code", "codium", "dolphin",
+    "systemd",
+    "init",
+    "konsole",
+    "yakuake",
+    "kitty",
+    "alacritty",
+    "foot",
+    "wezterm",
+    "wezterm-gui",
+    "gnome-terminal-server",
+    "xterm",
+    "ghostty",
+    "tmux",
+    "tmux: server",
+    "screen",
+    "sudo",
+    "su",
+    "sshd",
+    "plasmashell",
+    "krunner",
+    "kwin_wayland",
+    "startplasma-wayland",
+    "kded6",
+    "code",
+    "codium",
+    "dolphin",
 }
 # Session-specific variables that shouldn't be copied into a remembered launch.
-ENV_SKIP_PREFIXES = ("WAYLAND_", "DBUS_", "XDG_SESSION", "XDG_SEAT", "XDG_VTNR", "SSH_", "KONSOLE_", "TERM",
-                     "COLORTERM", "SHELL_SESSION", "WINDOWID", "TMUX", "INVOCATION_ID", "JOURNAL_STREAM",
-                     "MANAGERPID", "SYSTEMD_EXEC_PID", "NOTIFY_SOCKET", "LISTEN_", "KDE_SESSION",
-                     "SESSION_MANAGER", "XAUTHORITY", "DISPLAY", "PWD", "OLDPWD", "SHLVL", "_")
+ENV_SKIP_PREFIXES = (
+    "WAYLAND_",
+    "DBUS_",
+    "XDG_SESSION",
+    "XDG_SEAT",
+    "XDG_VTNR",
+    "SSH_",
+    "KONSOLE_",
+    "TERM",
+    "COLORTERM",
+    "SHELL_SESSION",
+    "WINDOWID",
+    "TMUX",
+    "INVOCATION_ID",
+    "JOURNAL_STREAM",
+    "MANAGERPID",
+    "SYSTEMD_EXEC_PID",
+    "NOTIFY_SOCKET",
+    "LISTEN_",
+    "KDE_SESSION",
+    "SESSION_MANAGER",
+    "XAUTHORITY",
+    "DISPLAY",
+    "PWD",
+    "OLDPWD",
+    "SHLVL",
+    "_",
+)
 
 
 # ---------------- finding running apps ----------------
+
 
 def _name(p: psutil.Process) -> str:
     try:
@@ -162,6 +210,7 @@ def find_root(svc: Service, p: psutil.Process) -> psutil.Process:
 
 # ---------------- remembering how an app was started ----------------
 
+
 def _load_learned() -> dict:
     try:
         return json.loads(STATE_FILE.read_text())
@@ -224,6 +273,7 @@ def forget(svc: Service) -> bool:
 
 # ---------------- finding standard installs ----------------
 
+
 def _dirs(*names: str) -> list[Path]:
     """Likely install folders: ~/Name, ~/name, and one level deeper (~/AI/Name)."""
     out: list[Path] = []
@@ -271,8 +321,11 @@ def _find_kobold(_svc: Service) -> dict | None:
     exes: list[Path] = []
     for d in places:
         if d.is_dir():
-            exes += [f for f in sorted(d.glob("koboldcpp*"))
-                     if f.is_file() and os.access(f, os.X_OK) and f.suffix not in (".kcpps", ".json", ".txt")]
+            exes += [
+                f
+                for f in sorted(d.glob("koboldcpp*"))
+                if f.is_file() and os.access(f, os.X_OK) and f.suffix not in (".kcpps", ".json", ".txt")
+            ]
     if not exes:
         return None
     exe = exes[-1]  # sorted, so usually the newest version
@@ -362,6 +415,7 @@ def conflicts_of(svc: Service, svcs: list[Service], units: dict[str, str | None]
 
 # ---------------- the start plan ----------------
 
+
 def _base_path() -> str:
     extra = [str(HOME / p) for p in (".local/bin", ".bun/bin", ".cargo/bin")]
     return os.pathsep.join([*extra, "/usr/local/bin", "/usr/bin", "/bin"])
@@ -372,8 +426,13 @@ def plan(svc: Service, learned: dict | None = None, unit: str | None | bool = Fa
 
     Order: start command in config > your own systemd service > remembered > standard install."""
     if svc.start:
-        return {"source": "config", "argv": ["bash", "-lc", svc.start],
-                "cwd": svc.workdir or str(HOME), "env": {}, "shown": svc.start}
+        return {
+            "source": "config",
+            "argv": ["bash", "-lc", svc.start],
+            "cwd": svc.workdir or str(HOME),
+            "env": {},
+            "shown": svc.start,
+        }
     if unit is False:
         unit = own_unit(svc)
     if unit:
@@ -386,8 +445,13 @@ def plan(svc: Service, learned: dict | None = None, unit: str | None | bool = Fa
         argv = list(rec["argv"])
         if kind == "lumiverse" and any(a.endswith("start.sh") for a in argv) and "--no-runner" not in argv:
             argv.append("--no-runner")  # the runner's screen needs a real terminal
-        return {"source": "learned", "argv": argv, "cwd": rec.get("cwd") or str(HOME),
-                "env": rec.get("env") or {}, "shown": shlex.join(argv)}
+        return {
+            "source": "learned",
+            "argv": argv,
+            "cwd": rec.get("cwd") or str(HOME),
+            "env": rec.get("env") or {},
+            "shown": shlex.join(argv),
+        }
     finder = _finder(svc)
     found = finder(svc) if finder else None
     if found:
@@ -420,19 +484,21 @@ def inspect(svcs: list[Service], snap: Snapshot | None = None, remember: bool = 
             except Exception:  # learning is a bonus; never break status for it
                 pass
         p = plan(s, unit=units[s.id]) if s.controls else None
-        out.append({
-            "id": s.id,
-            "name": s.name,
-            "running": state != "stopped",
-            "state": state,
-            "pid": hit.pid if hit is not None else None,
-            "port": s.port,
-            "port_open": port_up,
-            "controls": s.controls,
-            "can_start": p is not None,
-            "start_source": p["source"] if p else None,
-            "conflicts": [o.name for o in conflicts_of(s, svcs, units)] if s.controls else [],
-        })
+        out.append(
+            {
+                "id": s.id,
+                "name": s.name,
+                "running": state != "stopped",
+                "state": state,
+                "pid": hit.pid if hit is not None else None,
+                "port": s.port,
+                "port_open": port_up,
+                "controls": s.controls,
+                "can_start": p is not None,
+                "start_source": p["source"] if p else None,
+                "conflicts": [o.name for o in conflicts_of(s, svcs, units)] if s.controls else [],
+            }
+        )
     return out
 
 
@@ -454,9 +520,13 @@ def start(svcs: list[Service], app_id: str, wait: float = 15) -> dict:
         return {"ok": True, "message": f"{svc.name} is already running."}
     p = plan(svc, unit=unit)
     if not p:
-        return {"ok": False, "message": (
-            f"I don't know how to start {svc.name} on this PC yet. Start it once the way you normally do "
-            f"and I'll remember, or add a start line for it in the agent settings.")}
+        return {
+            "ok": False,
+            "message": (
+                f"I don't know how to start {svc.name} on this PC yet. Start it once the way you normally do "
+                f"and I'll remember, or add a start line for it in the agent settings."
+            ),
+        }
     if not Path(p["cwd"]).is_dir():
         return {"ok": False, "message": f"{svc.name}'s folder is missing: {p['cwd']}"}
 
@@ -466,7 +536,10 @@ def start(svcs: list[Service], app_id: str, wait: float = 15) -> dict:
         if _is_up(other, units[other.id]):
             r = stop(svcs, other.id)
             if not r["ok"]:
-                return {"ok": False, "message": f"Couldn't stop {other.name} first, so {svc.name} wasn't started. {r['message']}"}
+                return {
+                    "ok": False,
+                    "message": f"Couldn't stop {other.name} first, so {svc.name} wasn't started. {r['message']}",
+                }
             stopped.append(other.name)
     first = f"Stopped {' and '.join(stopped)} first. " if stopped else ""
 
@@ -479,11 +552,23 @@ def start(svcs: list[Service], app_id: str, wait: float = 15) -> dict:
         run(["systemctl", "--user", "stop", log_unit], timeout=10)  # leftovers from a stuck start
         run(["systemctl", "--user", "reset-failed", log_unit], timeout=5)
         env = {"PATH": _base_path(), **p["env"]}
-        r = run(["systemd-run", "--user", f"--unit={unit_name(svc)}", "--collect", "--quiet",
-                 f"--description=PC Command Center: {svc.name}", f"--working-directory={p['cwd']}",
-                 "-p", f"TimeoutStopSec={svc.stop_timeout}",
-                 *[f"--setenv={k}={v}" for k, v in env.items() if "\n" not in v and "\n" not in k],
-                 "--", *p["argv"]], timeout=15)
+        r = run(
+            [
+                "systemd-run",
+                "--user",
+                f"--unit={unit_name(svc)}",
+                "--collect",
+                "--quiet",
+                f"--description=PC Command Center: {svc.name}",
+                f"--working-directory={p['cwd']}",
+                "-p",
+                f"TimeoutStopSec={svc.stop_timeout}",
+                *[f"--setenv={k}={v}" for k, v in env.items() if "\n" not in v and "\n" not in k],
+                "--",
+                *p["argv"],
+            ],
+            timeout=15,
+        )
     if not r.ok:
         return {"ok": False, "message": f"{first}Couldn't start {svc.name}.", "detail": (r.stderr or r.stdout).strip()}
 
@@ -493,10 +578,17 @@ def start(svcs: list[Service], app_id: str, wait: float = 15) -> dict:
         if svc.port and _port_open(svc.port):
             return {"ok": True, "message": f"{first}{svc.name} is up.", "source": p["source"]}
         if unit_state(log_unit) in ("failed", "inactive"):
-            return {"ok": False, "message": f"{first}{svc.name} stopped right after starting. The last lines it printed are below.",
-                    "log": unit_log(log_unit), "source": p["source"]}
-    return {"ok": True, "message": f"{first}{svc.name} is starting. Loading a model can take a minute or two.",
-            "source": p["source"]}
+            return {
+                "ok": False,
+                "message": f"{first}{svc.name} stopped right after starting. The last lines it printed are below.",
+                "log": unit_log(log_unit),
+                "source": p["source"],
+            }
+    return {
+        "ok": True,
+        "message": f"{first}{svc.name} is starting. Loading a model can take a minute or two.",
+        "source": p["source"],
+    }
 
 
 def _terminate_tree(root: psutil.Process, extra: list[psutil.Process], timeout: float) -> int:
@@ -546,7 +638,10 @@ def stop(svcs: list[Service], app_id: str) -> dict:
         forced = _terminate_tree(find_root(svc, hit), [hit], timeout=svc.stop_timeout)
     time.sleep(0.5)
     if _is_up(svc, own_unit(svc)):
-        return {"ok": False, "message": f"{svc.name} is still running. It may belong to another user or be restarting itself."}
+        return {
+            "ok": False,
+            "message": f"{svc.name} is still running. It may belong to another user or be restarting itself.",
+        }
     if forced:
         return {"ok": True, "message": f"{svc.name} stopped (it had to be forced)."}
     return {"ok": True, "message": f"{svc.name} stopped."}
@@ -554,17 +649,22 @@ def stop(svcs: list[Service], app_id: str) -> dict:
 
 # ---------------- plain report for the terminal ----------------
 
+
 def report(svcs: list[Service]) -> str:
     rows = inspect(svcs)
     lines = ["", "Apps the phone page can start and stop:", ""]
-    for s, row in zip(svcs, rows):
+    for s, row in zip(svcs, rows, strict=True):
         p = plan(s) if s.controls else None
         lines.append(f"  {s.name} ({row['state'].upper() if row['running'] else 'stopped'}, port {s.port or '-'})")
         if not s.controls:
             lines.append("    Start/Stop buttons are turned off for this one.")
         elif p:
-            how = {"config": "from your settings", "service": "your own systemd service",
-                   "learned": "remembered from when you last ran it", "found": "found a standard install"}[p["source"]]
+            how = {
+                "config": "from your settings",
+                "service": "your own systemd service",
+                "learned": "remembered from when you last ran it",
+                "found": "found a standard install",
+            }[p["source"]]
             lines.append(f"    Start button: ready ({how})")
             lines.append(f"    Runs: {p['shown'][:200]}")
             if p["source"] != "service":
@@ -607,8 +707,12 @@ def main(argv: list[str] | None = None) -> None:
     from . import config
 
     ap = argparse.ArgumentParser(prog="pc-agent-apps", description="Show (or choose) the apps on this PC's card.")
-    ap.add_argument("--only", nargs="+", metavar="APP",
-                    help='show only these apps on the page, e.g. --only ComfyUI ("all" shows every app again)')
+    ap.add_argument(
+        "--only",
+        nargs="+",
+        metavar="APP",
+        help='show only these apps on the page, e.g. --only ComfyUI ("all" shows every app again)',
+    )
     args = ap.parse_args(argv)
     if args.only:
         text = config.DEFAULT_PATH.read_text()
