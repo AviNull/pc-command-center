@@ -377,3 +377,21 @@ def test_old_agent_gets_update_hint(setup, monkeypatch):
     )
     r = c.post("/api/pcs/redline/display/timer", json={"minutes": 5})
     assert r.status_code == 502 and "out of date" in r.json()["message"]
+
+
+def test_agent_errors_are_plain_sentences():
+    """Regression: a list-shaped FastAPI error used to reach the phone as a Python list."""
+    from app.main import agent_error
+
+    assert agent_error({"detail": [{"loc": ["body"], "msg": "field required"}]}).startswith("it didn't accept")
+    assert agent_error({"detail": "No workflow called 'x'."}) == "No workflow called 'x'."
+    assert agent_error({"ok": False, "message": "ComfyUI isn't answering."}) == "ComfyUI isn't answering."
+    assert agent_error(["weird"]) == "request failed"
+    assert agent_error({}) == "request failed"
+
+
+def test_rc_inputs_are_size_limited(setup):
+    c, fake = setup
+    assert c.post("/api/pcs/redline/rc/start", json={"folder": "x" * 5000}).status_code == 422
+    assert c.post("/api/pcs/redline/rc/stop", json={"session": "x" * 500}).status_code == 422
+    assert not [r for r in fake.calls if "/rc/" in r.url.path]

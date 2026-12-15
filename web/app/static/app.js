@@ -1,6 +1,7 @@
 "use strict";
 
 const REFRESH_MS = 20000;
+const API_TIMEOUT_MS = 70000;
 const $ = (s) => document.querySelector(s);
 
 function el(tag, attrs = {}, ...kids) {
@@ -25,12 +26,16 @@ async function api(path, body) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         };
+  // Never wait forever: the slowest real request (starting Claude or an app) takes under a minute.
+  if (window.AbortSignal?.timeout) opts.signal = AbortSignal.timeout(API_TIMEOUT_MS);
   let res, data;
   try {
     res = await fetch(path, opts);
   } catch {
-    return { ok: false, message: "Can't reach the control page. Is Tailscale on?" };
+    pageReachable(false);
+    return { ok: false, unreachable: true, message: "Can't reach the control page. Is Tailscale on?" };
   }
+  pageReachable(true);
   try {
     data = await res.json();
   } catch {
@@ -40,6 +45,26 @@ async function api(path, body) {
   if (!res.ok && !data.message)
     data.message = data.detail ? String(data.detail) : `Something went wrong (${res.status}).`;
   return data;
+}
+
+// Banner across the top while the phone can't reach the control page at all.
+// The PC cards keep their last known state (greyed, with "last checked") instead of claiming the PCs are off.
+let lastPageContact = null;
+function pageReachable(ok) {
+  const bar = $("#netbar");
+  if (ok) {
+    lastPageContact = new Date();
+    bar.hidden = true;
+    return;
+  }
+  bar.textContent = lastPageContact
+    ? `Can't reach the control page (last contact ${fmtClock(lastPageContact)}). Is Tailscale on? Tap ↻ to try again.`
+    : "Can't reach the control page. Is Tailscale on? Tap ↻ to try again.";
+  bar.hidden = false;
+}
+
+function fmtClock(d) {
+  return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
 // Drawn icon instead of the ⏻ character, which many phone fonts lack.
@@ -205,7 +230,22 @@ class PcCard {
   }
 
   async refresh() {
+    // Refreshes can overlap (timer, wake watch, ↻). Only the newest answer may draw the card.
+    this.seq = (this.seq || 0) + 1;
+    const seq = this.seq;
     const r = await api(`${this.base}/overview`);
+    if (seq !== this.seq) return;
+    if (r.unreachable) {
+      // The phone lost the control page, not the PC: keep what we last saw, marked as old.
+      this.root.classList.add("stale");
+      this.dot.className = "dot";
+      this.sub.textContent = this.lastSeen
+        ? `Not updated since ${fmtClock(this.lastSeen)} (can't reach the control page)`
+        : "Can't reach the control page.";
+      return;
+    }
+    this.root.classList.remove("stale");
+    this.lastSeen = new Date();
     const online = !!r.online;
     this.root.classList.toggle("offline", !online);
     this.dot.className = `dot ${online ? "on" : "off"}`;
@@ -730,7 +770,13 @@ class PcCard {
               {
                 class: "btn wide",
                 style: "margin-top:8px",
-                onclick: () => navigator.clipboard?.writeText(r.session.url).then(() => toast("Link copied.")),
+                onclick: () =>
+                  navigator.clipboard
+                    ? navigator.clipboard.writeText(r.session.url).then(
+                        () => toast("Link copied."),
+                        () => toast("Couldn't copy. Long-press Open in Claude instead.", true),
+                      )
+                    : toast("Couldn't copy. Long-press Open in Claude instead.", true),
               },
               "Copy link",
             ),
@@ -783,6 +829,7 @@ const SIZES = [
   ["custom", "Custom…"],
 ];
 const GEN_KEY = "pcc-generate";
+const JOB_GIVE_UP_MS = 3 * 60000;
 
 function loadSaved() {
   try {
@@ -1067,10 +1114,20 @@ class GenerateCard {
     const cancel = el("button", { class: "btn", onclick: (e) => this.cancel(e.currentTarget, base, id) }, "Cancel");
     this.progress.replaceChildren(el("div", { class: "panel" }, label, bar, el("div", { class: "row" }, cancel)));
     const t0 = Date.now();
+    let lastGood = Date.now();
     const tick = async () => {
       const r = await api(`${base}/jobs/${encodeURIComponent(id)}`);
       const secs = Math.round((Date.now() - t0) / 1000);
       if (r.ok === false) {
+        // A lost phone connection is worth waiting out (the job keeps running on the PC).
+        // A PC or ComfyUI that keeps failing for 3 minutes (stopped, swapped for Kobold) isn't coming back by itself.
+        if (!r.unreachable && Date.now() - lastGood > JOB_GIVE_UP_MS) {
+          return this.finish(
+            { state: "error", message: `${r.message} Gave up waiting for this image. Start ComfyUI and try again.` },
+            seed,
+            base,
+          );
+        }
         label.textContent = `${r.message} Still trying…`;
       } else if (r.state === "queued") {
         label.textContent = r.ahead ? `Waiting in line (${r.ahead} ahead)…` : "Starting…";
@@ -1086,6 +1143,7 @@ class GenerateCard {
       } else {
         return this.finish(r, seed, base);
       }
+      if (r.ok !== false) lastGood = Date.now();
       this.pollTimer = setTimeout(tick, document.hidden ? 4000 : 1000);
     };
     tick();
@@ -1185,23 +1243,51 @@ async function init() {
   const r = await api("/api/pcs");
   const probs = $("#problems");
   probs.replaceChildren(...(r.problems || []).map((p) => el("div", { class: "problem" }, p)));
-  if (r.ok === false) probs.append(el("div", { class: "problem" }, r.message));
+  if (r.ok === false) {
+    // Opened while offline (or the home lab is restarting): say so, and let ↻ or coming back try again.
+    $("#pcs").replaceChildren(
+      el(
+        "div",
+        { class: "card center" },
+        el("p", {}, r.unreachable ? "Can't reach the control page right now." : r.message),
+        el("p", { class: "small muted" }, "Check that Tailscale is on and the home lab is running."),
+        el("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, startOnce) }, "Try again"),
+      ),
+    );
+    return;
+  }
   cards = (r.pcs || []).map((pc) => new PcCard(pc));
   $("#pcs").replaceChildren(...cards.map((c) => c.root));
-  if (!cards.length && r.ok !== false) $("#pcs").append(el("p", { class: "muted center" }, "No PCs set up yet."));
+  if (!cards.length)
+    $("#pcs").append(
+      el("p", { class: "muted center" }, "No PCs set up yet. Add PC1_NAME, PC1_URL and PC1_TOKEN in the app settings."),
+    );
   if (r.pcs?.length) {
     gen = new GenerateCard(r.pcs);
     $("#pcs").append(gen.root);
     gen.load();
   }
+  started = true;
   refreshAll();
 }
 
-$("#refresh").addEventListener("click", (e) => busy(e.currentTarget, () => Promise.all([refreshAll(), gen?.load()])));
+let started = false; // true once the PC list has loaded
+let starting = null; // the init() in progress, so retries don't stack up
+function startOnce() {
+  starting ??= init().finally(() => {
+    starting = null;
+  });
+  return starting;
+}
+function refreshOrStart(full = false) {
+  if (!started) return startOnce();
+  return full ? Promise.all([refreshAll(), gen?.load()]) : refreshAll();
+}
+$("#refresh").addEventListener("click", (e) => busy(e.currentTarget, () => refreshOrStart(true)));
 setInterval(() => {
-  if (!document.hidden) refreshAll();
+  if (!document.hidden) refreshOrStart();
 }, REFRESH_MS);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) refreshAll();
+  if (!document.hidden) refreshOrStart();
 });
-init();
+startOnce();

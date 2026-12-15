@@ -86,7 +86,9 @@ python3 -m venv "$APP_DIR/venv"
 "$APP_DIR/venv/bin/pip" install --quiet -r "$APP_DIR/agent/requirements.txt"
 
 mkdir -p "$CONF_DIR"
+NEW_CONF="no"
 if [ ! -f "$CONF" ]; then
+  NEW_CONF="yes"
   say "Creating your settings file"
   TOKEN="$("$APP_DIR/venv/bin/python" -c 'import secrets; print(secrets.token_urlsafe(32))')"
   ROOTS=""
@@ -165,7 +167,11 @@ echo "======================================================"
 echo " PC Command Center agent installed on $(hostname)"
 echo "======================================================"
 echo " Address : http://${TS_IP:-<tailscale not up>}:$PORT"
-echo " Token   : $TOKEN"
+if [ "$NEW_CONF" = "yes" ]; then
+  echo " Token   : $TOKEN"
+else
+  echo " Token   : unchanged (it's in $CONF if you ever need it)"
+fi
 echo " Running : $OK"
 [ -n "$WOL_MAC" ] && echo " Wake MAC: $WOL_MAC"
 echo
@@ -174,7 +180,12 @@ PYTHONPATH="$APP_DIR/agent" "$APP_DIR/venv/bin/python" -m pcagent.apps 2>/dev/nu
 echo " (Check this again any time with: pc-agent-apps)"
 echo " (Only want some apps on this PC's card? Example: pc-agent-apps --only ComfyUI)"
 echo
-echo " Copy the Address and Token lines into the chat with Claude."
+if [ "$NEW_CONF" = "yes" ]; then
+  echo " Put the Address and Token in the control page's settings on ZimaOS (PCn_URL and PCn_TOKEN)."
+  echo " The token is a password for this PC: don't paste it into chats or screenshots."
+else
+  echo " Updated. Nothing to change on ZimaOS."
+fi
 echo " Settings: $CONF"
 if [ "$OK" = "no" ]; then
   echo

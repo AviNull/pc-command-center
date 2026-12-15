@@ -10,7 +10,7 @@ import threading
 import time
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
@@ -40,15 +40,15 @@ class PowerReq(BaseModel):
 
 
 class RcStartReq(BaseModel):
-    folder: str
+    folder: str = Field(max_length=4096)
 
 
 class RcStopReq(BaseModel):
-    session: str
+    session: str = Field(max_length=200)
 
 
 class ComfyGenerateReq(BaseModel):
-    workflow: str
+    workflow: str = Field(max_length=200)
     prompt: str | None = Field(default=None, max_length=20000)
     negative: str | None = Field(default=None, max_length=20000)
     width: int | None = Field(default=None, ge=64, le=4096)
@@ -56,8 +56,11 @@ class ComfyGenerateReq(BaseModel):
     seed: int | None = Field(default=None, ge=0, le=comfy.MAX_SEED)
 
 
+PROMPT_ID = r"^[A-Za-z0-9-]{1,100}$"  # ComfyUI job ids are UUIDs
+
+
 class ComfyCancelReq(BaseModel):
-    prompt_id: str
+    prompt_id: str = Field(pattern=PROMPT_ID)
 
 
 class AppReq(BaseModel):
@@ -66,6 +69,9 @@ class AppReq(BaseModel):
 
 def create_app(cfg: config.Config, comfy_client: comfy.Comfy | None = None) -> FastAPI:
     app = FastAPI(title="PC Command Center agent", version=__version__)
+    # One app start/stop at a time. Two quick taps (Start ComfyUI, then Start Kobold) must not both
+    # "stop the other one, then start" at once and end up with both on the graphics card.
+    app_lock = threading.Lock()
     cui = comfy_client or comfy.Comfy(cfg.comfy_url, cfg.comfy_workflows)
     off_timer = display.OffTimer()
     app.state.off_timer = off_timer
@@ -73,6 +79,13 @@ def create_app(cfg: config.Config, comfy_client: comfy.Comfy | None = None) -> F
     @app.exception_handler(comfy.ComfyError)
     async def comfy_error(_request, exc: comfy.ComfyError):
         return JSONResponse({"ok": False, "detail": str(exc), "message": str(exc)}, status_code=400)
+
+    @app.exception_handler(Exception)
+    async def unexpected_error(request: Request, exc: Exception):
+        # A bug or an odd PC state: log the details here, give the phone a plain sentence.
+        log.exception("%s %s failed", request.method, request.url.path)
+        msg = "Something went wrong on this PC. The details are in its log (journalctl --user -u pc-agent)."
+        return JSONResponse({"ok": False, "detail": msg, "message": msg}, status_code=500)
 
     def auth(authorization: str = Header(default="")) -> None:
         scheme, _, token = authorization.partition(" ")
@@ -146,11 +159,19 @@ def create_app(cfg: config.Config, comfy_client: comfy.Comfy | None = None) -> F
 
     @app.post("/api/v1/apps/start", dependencies=[Depends(auth)])
     async def apps_start(req: AppReq):
-        return await run_in_threadpool(apps.start, cfg.services, req.app)
+        def go():
+            with app_lock:
+                return apps.start(cfg.services, req.app)
+
+        return await run_in_threadpool(go)
 
     @app.post("/api/v1/apps/stop", dependencies=[Depends(auth)])
     async def apps_stop(req: AppReq):
-        return await run_in_threadpool(apps.stop, cfg.services, req.app)
+        def go():
+            with app_lock:
+                return apps.stop(cfg.services, req.app)
+
+        return await run_in_threadpool(go)
 
     @app.get("/api/v1/comfy/workflows", dependencies=[Depends(auth)])
     async def comfy_workflows():
@@ -163,7 +184,7 @@ def create_app(cfg: config.Config, comfy_client: comfy.Comfy | None = None) -> F
         )
 
     @app.get("/api/v1/comfy/jobs/{prompt_id}", dependencies=[Depends(auth)])
-    async def comfy_job(prompt_id: str):
+    async def comfy_job(prompt_id: str = Path(pattern=PROMPT_ID)):
         return await run_in_threadpool(cui.job, prompt_id)
 
     @app.post("/api/v1/comfy/cancel", dependencies=[Depends(auth)])

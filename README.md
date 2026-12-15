@@ -67,7 +67,20 @@ A card per PC with a Wake button for wired PCs ([docs/WAKE.md](docs/WAKE.md)), s
 
 Install on ZimaOS: [docs/ZIMAOS.md](docs/ZIMAOS.md).
 
+## Where things live
+
+| Piece | Runs on | Port | Data |
+|---|---|---|---|
+| Agent | each PC (systemd user service `pc-agent`) | 8765, Tailscale IP only | settings `~/.config/pc-agent/config.toml`, learned app launch info `~/.local/state/pc-agent/apps.json` |
+| Control page | ZimaOS (Docker, `restart: unless-stopped`) | 8780, HTTPS through Tailscale Serve | none of its own: settings are the container's environment variables |
+
+Nothing needs backing up on ZimaOS: the page keeps no data. On each PC, `~/.config/pc-agent/` holds the token and settings.
+
 ## For developers
+
+Linting: Ruff (Python) and Biome (page JS/CSS) run before every commit. One-time setup in a clone:
+`pip install pre-commit && pre-commit install`. Run on everything: `pre-commit run --all-files`.
+GitHub runs the same checks plus both test suites on every pull request.
 
 API reference: [docs/API.md](docs/API.md). Tests:
 

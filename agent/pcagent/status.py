@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import socket
@@ -12,6 +13,8 @@ import psutil
 from . import apps, hardware
 from .config import Service
 from .util import run
+
+log = logging.getLogger("pcagent")
 
 # Sensor chip names -> friendly label, in order of preference.
 _CPU_CHIPS = ("k10temp", "coretemp", "zenpower", "cpu_thermal")
@@ -54,6 +57,15 @@ def services(svcs: list[Service]) -> list[dict]:
     return apps.inspect(svcs)
 
 
+def _safe(fn, fallback):
+    """One broken sensor or odd drive must not blank the whole status card."""
+    try:
+        return fn()
+    except Exception:
+        log.exception("status: %s failed", getattr(fn, "__name__", fn))
+        return fallback
+
+
 def get_status(svcs: list[Service]) -> dict:
     boot = psutil.boot_time()
     mem = psutil.virtual_memory()
@@ -66,8 +78,8 @@ def get_status(svcs: list[Service]) -> dict:
         "cpu_percent": psutil.cpu_percent(interval=0.2),
         "memory_percent": mem.percent,
         "disk_root_percent": disk.percent,
-        "temps": temperatures(),
+        "temps": _safe(temperatures, {}),
         "services": services(svcs),
-        "gpus": hardware.gpus(),
-        "drives": hardware.drives(),
+        "gpus": _safe(hardware.gpus, []),
+        "drives": _safe(hardware.drives, None),
     }

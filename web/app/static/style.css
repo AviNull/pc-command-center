@@ -19,6 +19,9 @@ body { padding: env(safe-area-inset-top) 12px calc(24px + env(safe-area-inset-bo
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 16px; margin: 12px 0; }
 .card.offline .needs-online { opacity: .35; pointer-events: none; }
+.card.stale:not(.offline) > :not(.card-head):not(.sub) { opacity: .5; }
+.netbar { background: #3a2a14; border: 1px solid #7a5a24; color: #ffd9a0; border-radius: 12px;
+  padding: 10px 12px; margin: 6px 0; font-size: .9rem; position: sticky; top: 4px; z-index: 5; }
 .wake-row { display: none; margin: 10px 0; }
 .card.offline .wake-row { display: block; }
 .btn.wake { background: #3a3218; border-color: #7a6524; color: #ffe9a8; }

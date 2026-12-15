@@ -49,11 +49,11 @@ class PowerReq(BaseModel):
 
 
 class RcStartReq(BaseModel):
-    folder: str
+    folder: str = Field(max_length=4096)
 
 
 class RcStopReq(BaseModel):
-    session: str
+    session: str = Field(max_length=200)
 
 
 class ComfyGenerateReq(BaseModel):
@@ -85,6 +85,18 @@ FORBIDDEN_PAGE = """<!doctype html><meta name=viewport content="width=device-wid
 <p>Turn Tailscale on, then open the page's <b>https://….ts.net</b> address
 (or <b>http://&lt;home-lab Tailscale IP&gt;:{port}</b>).</p>
 <p style="color:#9aa">Your address was {ip}.</p>"""
+
+
+def agent_error(data: Any) -> str:
+    """A plain sentence from an agent's error reply. FastAPI's own errors put a list in "detail"."""
+    if not isinstance(data, dict):
+        return "request failed"
+    msg = data.get("message") or data.get("detail")
+    if isinstance(msg, str) and msg.strip():
+        return msg.strip()
+    if isinstance(msg, list):
+        return "it didn't accept that request. Its agent may be out of date: re-run the install line on it."
+    return "request failed"
 
 
 def create_app(
@@ -150,8 +162,7 @@ def create_app(
         except ValueError:
             return 502, {"ok": False, "message": f"{pc.name} sent back something unexpected."}
         if r.status_code >= 400:
-            msg = data.get("detail") if isinstance(data, dict) else None
-            return r.status_code, {"ok": False, "message": f"{pc.name}: {msg or 'request failed'}"}
+            return r.status_code, {"ok": False, "message": f"{pc.name}: {agent_error(data)}"}
         return 200, data
 
     def reply(result: tuple[int, Any]) -> JSONResponse:
