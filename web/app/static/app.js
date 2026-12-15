@@ -67,13 +67,24 @@ function fmtClock(d) {
   return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
-// Drawn icon instead of the ⏻ character, which many phone fonts lack.
-function powerIcon() {
+// Small line icons for the menu rows (drawn, because phone fonts lack symbols like ⏻).
+const ICONS = {
+  timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/>',
+  drive: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15h.01M11 15h6"/>',
+  claude: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M7 9l3 2-3 2M12 13h4M9 21h6"/>',
+  power: '<path d="M12 3v8"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>',
+};
+function icon(name) {
   const s = el("span", { class: "ico", "aria-hidden": "true" });
   s.innerHTML =
     '<svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" ' +
-    'stroke-width="2.5" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>';
+    `stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
   return s;
+}
+
+// Quiet list row used as a <summary>: icon, label, optional note on the right, chevron.
+function menuSummary(iconName, label, right) {
+  return el("summary", { class: "mrow" }, icon(iconName), el("span", { class: "l" }, label), right || "");
 }
 
 let toastTimer;
@@ -149,51 +160,91 @@ class PcCard {
   build() {
     const { name } = this.pc;
     this.dot = el("span", { class: "dot" });
-    this.sub = el("div", { class: "sub" }, "Checking…");
-    this.chips = el("div", { class: "chips" });
+    this.sub = el("span", { class: "sub" }, "Checking…");
+    // 3×2 grid of numbers, filled by refresh().
+    this.stats = el("div", { class: "stats needs-online", hidden: true });
     // GPU and disk watch: drive warnings, GPU meter, and a fold-out list of drives.
     this.driveWarn = el("div");
     this.gpuBox = el("div");
-    this.drivesSummary = el("summary", {}, "💾 Drives");
-    this.drivesBody = el("div");
-    this.drivesBox = el("details", { class: "needs-online", hidden: true }, this.drivesSummary, this.drivesBody);
+    this.drivesRight = el("span", { class: "r" });
+    this.drivesBody = el("div", { class: "fold" });
+    this.drivesBox = el(
+      "details",
+      { class: "mrow-wrap needs-online", hidden: true },
+      menuSummary("drive", "Drives", this.drivesRight),
+      this.drivesBody,
+    );
     this.services = el("div", { class: "apps" });
     this.appMsg = el("div");
 
-    const offBtn = el(
+    // Screen state + the big quick button live on the PC's tile at the top of the page.
+    this.tileState = el("span", { class: "tile-state" }, "Checking…");
+    this.tileStats = el("span", { class: "tile-stats" });
+    this.tileDot = el("span", { class: "dot" });
+    this.tileOff = el(
       "button",
-      { class: "btn primary", onclick: (e) => this.display(e.currentTarget, "off") },
-      "🌙 Screens off",
+      { class: "btn big primary", hidden: true, onclick: (e) => this.display(e.currentTarget, "off") },
+      "Screens off",
     );
-    const onBtn = el("button", { class: "btn", onclick: (e) => this.display(e.currentTarget, "on") }, "☀️ Screens on");
-
-    // "Screens: on/off" line, kept up to date by refresh().
-    this.screenLine = el("div", { class: "screen-line needs-online" });
-    // Timer: presets while idle, countdown + Cancel while running.
-    this.timerBox = el("div", { class: "needs-online" });
+    this.tileOn = el(
+      "button",
+      { class: "btn big", hidden: true, onclick: (e) => this.display(e.currentTarget, "on") },
+      "Screens on",
+    );
+    this.tileWake = this.pc.can_wake
+      ? el("button", { class: "btn big wake", hidden: true, onclick: (e) => this.wake(e.currentTarget) }, "Wake up")
+      : "";
+    this.tileTimer = el("span", { class: "tile-timer", hidden: true });
+    this.tile = el(
+      "div",
+      {
+        class: "tile offline",
+        role: "button",
+        tabindex: "0",
+        "aria-label": `Show ${name} details`,
+        onclick: (e) => !e.target.closest("button") && selectPc(this.pc.id),
+        onkeydown: (e) => e.key === "Enter" && e.target === e.currentTarget && selectPc(this.pc.id),
+      },
+      el("div", { class: "tile-name" }, this.tileDot, el("b", {}, name)),
+      this.tileState,
+      this.tileStats,
+      this.tileTimer,
+      el("div", { class: "tile-btns" }, this.tileOff, this.tileOn, this.tileWake),
+    );
+    // Only used when screens are partly on or can't be read: names which screen is which.
+    this.screenLine = el("div", { class: "needs-online" });
+    // Timer: countdown + Cancel while running (in the card), presets in the menu row.
+    this.timerRun = el("div", { class: "needs-online" });
+    this.timerBox = el("div", { class: "fold" });
+    this.timerDetails = el(
+      "details",
+      { class: "mrow-wrap needs-online", hidden: true },
+      menuSummary("timer", "Screens off later"),
+      this.timerBox,
+    );
 
     this.blockersBody = el("div");
     const whyBtn = el(
       "button",
-      { class: "btn wide", onclick: (e) => this.loadBlockers(e.currentTarget) },
-      "🤔 Why won't my screen turn off?",
+      { class: "linkish quiet needs-online", onclick: (e) => this.loadBlockers(e.currentTarget) },
+      "Why won't the screen turn off?",
     );
 
-    this.rcBody = el("div", {}, el("p", { class: "muted small" }, "Loading folders…"));
+    this.rcBody = el("div", { class: "fold" }, el("p", { class: "muted small" }, "Loading folders…"));
     const rc = el(
       "details",
-      { class: "needs-online", ontoggle: (e) => e.currentTarget.open && this.loadRc() },
-      el("summary", {}, "🤖 Claude Remote Control"),
+      { class: "mrow-wrap needs-online", ontoggle: (e) => e.currentTarget.open && this.loadRc() },
+      menuSummary("claude", "Claude Remote Control"),
       this.rcBody,
     );
 
     const power = el(
       "details",
-      { class: "needs-online" },
-      el("summary", {}, powerIcon(), " Restart / shut down"),
+      { class: "mrow-wrap needs-online" },
+      menuSummary("power", "Restart or shut down"),
       el(
         "div",
-        { class: "row" },
+        { class: "row fold" },
         el("button", { class: "btn", onclick: (e) => this.power(e.currentTarget, "reboot") }, "Restart"),
         el("button", { class: "btn danger", onclick: (e) => this.power(e.currentTarget, "shutdown") }, "Shut down"),
       ),
@@ -204,29 +255,36 @@ class PcCard {
       ? el(
           "div",
           { class: "wake-row" },
-          el("button", { class: "btn wake wide", onclick: (e) => this.wake(e.currentTarget) }, `⏰ Wake up ${name}`),
+          el("button", { class: "btn wake wide", onclick: (e) => this.wake(e.currentTarget) }, `Wake up ${name}`),
         )
       : null;
 
     this.root = el(
       "section",
-      { class: "card offline" },
-      el("div", { class: "card-head" }, this.dot, el("h2", {}, name)),
-      this.sub,
+      { class: "detail offline", "aria-label": name },
+      el("div", { class: "detail-head" }, el("h2", {}, this.dot, name), this.sub, whyBtn),
+      this.blockersBody,
       this.wakeRow,
       this.driveWarn,
       this.screenLine,
-      this.chips,
+      this.timerRun,
+      this.stats,
       this.gpuBox,
       this.services,
       this.appMsg,
-      el("div", { class: "row needs-online" }, offBtn, onBtn),
-      this.timerBox,
-      el("div", { class: "needs-online" }, whyBtn, this.blockersBody),
-      this.drivesBox,
-      rc,
-      power,
+      el("div", { class: "menu" }, this.timerDetails, this.drivesBox, rc, power),
     );
+  }
+
+  // The tile's quick button: the opposite of what the screens are doing now (both when unsure),
+  // or Wake while the PC is off.
+  setTile(cls, state, show) {
+    this.tile.className = `tile ${cls}${this.tile.classList.contains("sel") ? " sel" : ""}`;
+    this.tileState.textContent = state;
+    this.tileOff.hidden = !(show === "off" || show === "both");
+    this.tileOn.hidden = !(show === "on" || show === "both");
+    if (this.tileWake) this.tileWake.hidden = show !== "wake";
+    this.tile.classList.toggle("two", show === "both");
   }
 
   async refresh() {
@@ -238,88 +296,134 @@ class PcCard {
     if (r.unreachable) {
       // The phone lost the control page, not the PC: keep what we last saw, marked as old.
       this.root.classList.add("stale");
-      this.dot.className = "dot";
+      this.tile.classList.add("stale");
+      this.dot.className = this.tileDot.className = "dot";
       this.sub.textContent = this.lastSeen
         ? `Not updated since ${fmtClock(this.lastSeen)} (can't reach the control page)`
         : "Can't reach the control page.";
+      this.tileState.textContent = this.lastSeen ? `Old: ${fmtClock(this.lastSeen)}` : "Can't reach";
       return;
     }
     this.root.classList.remove("stale");
+    this.tile.classList.remove("stale");
     this.lastSeen = new Date();
     const online = !!r.online;
     this.root.classList.toggle("offline", !online);
-    this.dot.className = `dot ${online ? "on" : "off"}`;
-    this.chips.replaceChildren();
+    this.dot.className = this.tileDot.className = `dot ${online ? "on" : "off"}`;
     this.services.replaceChildren();
     if (!online || !r.status) {
       this.screenLine.replaceChildren();
       this.gpuBox.replaceChildren();
       this.driveWarn.replaceChildren();
+      this.stats.hidden = true;
+      this.tileStats.replaceChildren();
     }
     if (!online) {
       this.sub.textContent = r.message || "Offline";
+      this.setTile("down", "Offline", this.pc.can_wake ? "wake" : null);
       return;
     }
     const s = r.status;
     if (!s) {
       this.sub.textContent = r.message || "Online, but status didn't load.";
+      this.setTile("unknown", "Status didn't load", "both");
       return;
     }
-    this.sub.textContent = `Online · up ${fmtUptime(s.uptime_seconds)}`;
+    this.sub.textContent = `Online, up ${fmtUptime(s.uptime_seconds)}`;
     this.showScreens(s.screens);
     this.showTimer(s.screens ? s.screens.timer : undefined);
-    const t = s.temps || {};
-    const temp = (label, v) =>
-      v == null ? null : el("span", { class: `chip${v >= 80 ? " hot" : ""}` }, `${label} ${Math.round(v)}°`);
     const gpus = s.gpus || [];
-    this.chips.append(
-      // GPU temp moves into the GPU meter when the agent reports one.
-      ...[temp("CPU", t.cpu_c), gpus.length ? null : temp("GPU", t.gpu_c), temp("NVMe", t.nvme_c)].filter(Boolean),
-      s.cpu_percent != null ? el("span", { class: "chip" }, `CPU ${Math.round(s.cpu_percent)}%`) : "",
-      s.memory_percent != null ? el("span", { class: "chip" }, `RAM ${Math.round(s.memory_percent)}%`) : "",
-    );
+    this.showStats(s, gpus[0]);
     this.showGpus(gpus);
     this.showDrives(s.drives);
-    const chips = el("div", { class: "chips" });
     this.lastServices = s.services || [];
-    for (const svc of s.services || []) {
-      if (svc.id && svc.controls) {
-        this.services.append(this.appRow(svc));
-        continue;
-      }
-      const port = svc.port ? ` :${svc.port}` : "";
-      const label = svc.running ? `${svc.name} running${port}` : `${svc.name} stopped`;
-      chips.append(el("span", { class: `chip ${svc.running ? "run" : "stop"}` }, label));
-    }
-    if (chips.childElementCount) this.services.append(chips);
+    this.showServices(this.lastServices);
   }
 
-  // 🎮 Radeon RX 9070 XT  [=======    ]  VRAM 12.1 GB of 16 GB · 64° (hotspot 78°) · 98% busy · 212 W
+  // Six numbers in a fixed 3×2 grid so nothing wraps unevenly. Missing values show a dash.
+  showStats(s, gpu) {
+    const t = s.temps || {};
+    const pct = (v) => (v == null ? "–" : `${Math.round(v)}%`);
+    const deg = (v) => (v == null ? "–" : `${Math.round(v)}°`);
+    const gpuTemp = gpu ? gpu.temp_c : t.gpu_c;
+    const gpuHot = gpu ? Math.max(gpu.temp_c ?? 0, (gpu.hotspot_c ?? 0) - 15) >= 80 : (t.gpu_c ?? 0) >= 80;
+    const cell = (label, value, hot) =>
+      el("div", { class: `stat${hot ? " hot" : ""}` }, el("span", {}, label), el("b", {}, value));
+    this.stats.replaceChildren(
+      cell("CPU load", pct(s.cpu_percent)),
+      cell("CPU temp", deg(t.cpu_c), (t.cpu_c ?? 0) >= 80),
+      cell("RAM", pct(s.memory_percent)),
+      cell("NVMe temp", deg(t.nvme_c), (t.nvme_c ?? 0) >= 80),
+      cell("GPU temp", deg(gpuTemp), gpuHot),
+      cell("GPU load", pct(gpu?.busy_percent)),
+    );
+    this.stats.hidden = false;
+    // Two numbers on the tile at the top.
+    const mini = (label, v) => (v === "–" ? "" : el("span", {}, `${label} `, el("b", {}, v)));
+    this.tileStats.replaceChildren(
+      mini("CPU", deg(t.cpu_c)),
+      gpuTemp != null ? mini("GPU", deg(gpuTemp)) : mini("RAM", pct(s.memory_percent)),
+    );
+  }
+
+  // Apps with Start/Stop. Apps that share the graphics card sit together in one box that says so once.
+  showServices(list) {
+    const shared = [];
+    const solo = [];
+    const chips = el("div", { class: "chips" });
+    for (const svc of list) {
+      if (!(svc.id && svc.controls)) {
+        const port = svc.port ? ` :${svc.port}` : "";
+        const label = svc.running ? `${svc.name} running${port}` : `${svc.name} stopped`;
+        chips.append(el("span", { class: `chip ${svc.running ? "run" : "stop"}` }, label));
+      } else if ((svc.conflicts || []).length) shared.push(this.appRow(svc));
+      else solo.push(this.appRow(svc));
+    }
+    if (!shared.length && !solo.length && !chips.childElementCount) return;
+    this.services.append(
+      el("h3", {}, "Apps"),
+      shared.length
+        ? el(
+            "div",
+            { class: "shared" },
+            el("p", { class: "shared-tag" }, "These share the graphics card, so only one runs at a time."),
+            shared,
+          )
+        : "",
+      ...solo,
+      chips.childElementCount ? chips : "",
+    );
+  }
+
+  // Radeon RX 9070 XT        hotspot 78° · 212 W
+  // [=========       ]
+  // VRAM 11.8 GB of 16 GB
   showGpus(gpus) {
     this.gpuBox.replaceChildren(
-      ...gpus.map((g) => {
+      ...gpus.map((g, i) => {
         const pct = g.vram_percent ?? 0;
         // Cards are sold as "16 GB" but report 15.9 GiB, so round the total.
         const vram = g.vram_total_gb ? `VRAM ${fmtGb(g.vram_used_gb)} of ${Math.round(g.vram_total_gb)} GB` : "VRAM ?";
         const hot = Math.max(g.temp_c ?? 0, (g.hotspot_c ?? 0) - 15) >= 80;
-        const bits = [el("b", {}, vram)];
-        if (g.temp_c != null)
-          bits.push(
-            el(
-              "span",
-              { class: hot ? "warn-text" : "" },
-              `${Math.round(g.temp_c)}°${g.hotspot_c != null ? ` (hotspot ${Math.round(g.hotspot_c)}°)` : ""}`,
-            ),
-          );
-        if (g.busy_percent != null) bits.push(`${Math.round(g.busy_percent)}% busy`);
+        const bits = [];
+        // The first GPU's temp and load are in the grid above; extra GPUs show their own here.
+        if (i && g.temp_c != null) bits.push(el("span", { class: hot ? "warn-text" : "" }, `${Math.round(g.temp_c)}°`));
+        if (g.hotspot_c != null)
+          bits.push(el("span", { class: hot ? "warn-text" : "" }, `hotspot ${Math.round(g.hotspot_c)}°`));
+        if (i && g.busy_percent != null) bits.push(`${Math.round(g.busy_percent)}% busy`);
         if (g.power_w != null) bits.push(`${Math.round(g.power_w)} W`);
-        const parts = bits.flatMap((b, i) => (i ? [" · ", b] : [b]));
+        const parts = bits.flatMap((b, j) => (j ? [" · ", b] : [b]));
         return el(
           "div",
           { class: "meter gpu" },
-          el("div", { class: "meter-head" }, el("b", {}, `🎮 ${g.name || "GPU"}`)),
+          el(
+            "div",
+            { class: "meter-head" },
+            el("b", {}, g.name || "GPU"),
+            el("span", { class: "small muted" }, ...parts),
+          ),
           el("div", { class: `bar${pct >= 90 ? " full" : ""}` }, el("span", { style: `width:${Math.min(100, pct)}%` })),
-          el("div", { class: "small muted" }, ...parts),
+          el("div", { class: "small muted" }, vram),
         );
       }),
     );
@@ -338,17 +442,16 @@ class PcCard {
         el(
           "div",
           { class: `drive-warn ${d.level}` },
-          `${d.level === "critical" ? "🚨" : "⚠️"} ${d.label} drive is ${Math.round(d.percent)}% full, ${fmtGb(d.free_gb)} left`,
+          `${d.label} drive is ${Math.round(d.percent)}% full, ${fmtGb(d.free_gb)} left`,
         ),
       ),
     );
-    this.drivesSummary.textContent =
-      "💾 Drives · " +
-      (bad.length
-        ? `${bad.length} nearly full`
-        : drives.length === 1
-          ? "plenty of room"
-          : `all ${drives.length} have room`);
+    this.drivesRight.classList.toggle("warn-text", bad.length > 0);
+    this.drivesRight.textContent = bad.length
+      ? `${bad.length} nearly full`
+      : drives.length === 1
+        ? "plenty of room"
+        : `all ${drives.length} have room`;
     this.drivesBody.replaceChildren(
       ...drives.map((d) =>
         el(
@@ -388,18 +491,11 @@ class PcCard {
     }
     const starting = svc.state === "starting" || (!svc.running && pending === "start");
     const state = starting ? "starting…" : svc.running ? `running${svc.port ? ` :${svc.port}` : ""}` : "stopped";
-    const shares = (svc.conflicts || []).length
-      ? el(
-          "span",
-          { class: "app-note" },
-          `Shares the graphics card with ${svc.conflicts.join(" and ")}: only one runs at a time.`,
-        )
-      : "";
     return el(
       "div",
       { class: "app-row" },
       el("span", { class: `dot inline ${starting ? "warm" : svc.running ? "on" : ""}` }),
-      el("span", { class: "app-name" }, svc.name, el("span", { class: "small muted" }, ` ${state}`), shares),
+      el("span", { class: "app-name" }, svc.name, el("span", { class: "small muted" }, ` ${state}`)),
       btn,
     );
   }
@@ -512,83 +608,66 @@ class PcCard {
   }
 
   showScreens(sc) {
+    this.screenLine.replaceChildren();
     if (!sc) {
       // agent from before this feature
-      this.screenLine.replaceChildren(
-        el("span", { class: "small muted" }, "Screens: unknown (update this PC's agent to see this)"),
+      this.setTile("unknown", "Screens: unknown", "both");
+      this.screenLine.append(
+        el("p", { class: "small muted note-line" }, "Screen state unknown. Update this PC's agent to see it."),
       );
       return;
     }
     const list = sc.screens || [];
     const onCount = list.filter((x) => x.on).length;
-    let icon, text, cls;
-    if (sc.state === "on") {
-      icon = "💡";
-      text = list.length > 1 ? `Screens are ON (all ${list.length})` : "Screen is ON";
-      cls = "lit";
-    } else if (sc.state === "off") {
-      icon = "🌙";
-      text = list.length > 1 ? `Screens are OFF (all ${list.length})` : "Screen is OFF";
-      cls = "dark";
-    } else if (sc.state === "some") {
-      icon = "💡";
-      text = `${onCount} of ${list.length} screens ON`;
-      cls = "lit";
-    } else {
-      icon = "❔";
-      text = "Screens: can't tell";
-      cls = "unknown";
-    }
+    const many = list.length > 1;
+    if (sc.state === "on") this.setTile("lit", many ? `Screens on (all ${list.length})` : "Screen on", "off");
+    else if (sc.state === "off") this.setTile("dark", many ? `Screens off (all ${list.length})` : "Screen off", "on");
+    else if (sc.state === "some") this.setTile("lit", `${onCount} of ${list.length} screens on`, "both");
+    else this.setTile("unknown", "Screens: can't tell", "both");
+    // Partly on, or can't tell: say which screen is which (or why) in the details.
     const detail =
       sc.state === "some"
         ? list.map((x) => `${x.name} ${x.on ? "on" : "off"}`).join(", ")
         : sc.state === "unknown"
           ? sc.message || ""
           : "";
-    this.screenLine.replaceChildren(
-      el(
-        "div",
-        { class: `screen-state ${cls}` },
-        el("span", { "aria-hidden": "true" }, icon),
-        " ",
-        el("b", {}, text),
-        detail ? el("span", { class: "small muted" }, ` · ${detail}`) : "",
-      ),
-    );
+    if (detail) this.screenLine.append(el("p", { class: "small muted note-line" }, `Screens: ${detail}`));
   }
 
   showTimer(t) {
     clearInterval(this.tick);
+    this.timerRun.replaceChildren();
+    this.tileTimer.hidden = true;
     if (t === undefined) {
-      this.timerBox.replaceChildren();
+      this.timerDetails.hidden = true;
       return;
     }
+    // While a timer runs, the countdown + Cancel replaces the presets.
+    this.timerDetails.hidden = !!t?.active;
     if (t?.active) {
       const due = Date.now() + t.seconds_left * 1000;
       const left = el("b", {}, fmtLeft(t.seconds_left));
+      this.tileTimer.textContent = `Off in ${fmtLeft(t.seconds_left)}`;
+      this.tileTimer.hidden = false;
       this.tick = setInterval(() => {
         const s = (due - Date.now()) / 1000;
         left.textContent = fmtLeft(s);
+        this.tileTimer.textContent = `Off in ${fmtLeft(s)}`;
         if (s <= 0) {
           clearInterval(this.tick);
           setTimeout(() => this.refresh(), 3000);
         }
       }, 1000);
-      this.timerBox.replaceChildren(
+      this.timerRun.replaceChildren(
         el(
           "div",
           { class: "timer-run" },
-          el("span", {}, "⏲️ Screens off in ", left),
+          el("span", {}, "Screens off in ", left),
           el("button", { class: "btn mini-wide", onclick: (e) => this.setTimer(e.currentTarget, null) }, "Cancel"),
         ),
       );
-      return;
     }
-    const open = this.timerDetails?.open;
-    this.timerDetails = el(
-      "details",
-      { class: "inner timer", open },
-      el("summary", {}, "⏲️ Screens off later…"),
+    this.timerBox.replaceChildren(
       el(
         "div",
         { class: "presets" },
@@ -601,7 +680,6 @@ class PcCard {
         ),
       ),
     );
-    this.timerBox.replaceChildren(this.timerDetails);
   }
 
   async setTimer(btn, minutes) {
@@ -971,7 +1049,7 @@ class GenerateCard {
     this.goBtn = el(
       "button",
       { class: "btn primary wide", onclick: (e) => this.generate(e.currentTarget) },
-      "✨ Generate",
+      "Generate",
     );
     this.progress = el("div");
     this.result = el("div");
@@ -989,7 +1067,7 @@ class GenerateCard {
     // ---- Claude mode: type an idea, Claude Code on the PC writes the prompt (and can build workflows)
     this.modeBtns = {
       manual: el("button", { type: "button", class: "seg-btn", onclick: () => this.setMode("manual") }, "Manual"),
-      claude: el("button", { type: "button", class: "seg-btn", onclick: () => this.setMode("claude") }, "🤖 Claude"),
+      claude: el("button", { type: "button", class: "seg-btn", onclick: () => this.setMode("claude") }, "Claude"),
     };
     this.modeBar = el(
       "div",
@@ -1016,7 +1094,7 @@ class GenerateCard {
     this.askBtn = el(
       "button",
       { class: "btn primary wide", onclick: (e) => this.askClaude(e.currentTarget) },
-      "🤖 Ask Claude",
+      "Ask Claude",
     );
     this.claudeOut = el("div");
     this.claudeForm = el(
@@ -1038,7 +1116,7 @@ class GenerateCard {
     this.root = el(
       "section",
       { class: "card gen" },
-      el("div", { class: "card-head" }, el("h2", {}, "🎨 Generate"), this.pcSelect),
+      el("div", { class: "card-head" }, el("h2", {}, "Generate"), this.pcSelect),
       this.status,
       this.modeBar,
       this.help,
@@ -1111,7 +1189,7 @@ class GenerateCard {
             ". Move the saved .json file into this folder:",
           ),
           el("pre", { class: "tail" }, (r.folders || [])[0] || "~/ComfyUI Phone Workflows"),
-          el("p", { class: "small muted" }, "Then tap ↻ at the top. Or switch to 🤖 Claude and ask it to build one."),
+          el("p", { class: "small muted" }, "Then tap ↻ at the top. Or switch to Claude and ask it to build one."),
           ...this.workflows
             .filter((w) => !w.ok)
             .map((w) => el("p", { class: "small warn-text" }, `${w.file}: ${w.problem}`)),
@@ -1247,7 +1325,7 @@ class GenerateCard {
         type: im.type || "output",
       });
       const src = `${base}/image?${q}`;
-      const save = el("a", { class: "btn link", href: `${src}&download=1`, download: im.filename }, "💾 Save image");
+      const save = el("a", { class: "btn link", href: `${src}&download=1`, download: im.filename }, "Save image");
       const share = navigator.canShare
         ? el("button", { class: "btn", onclick: (e) => this.share(e.currentTarget, src, im.filename) }, "Share")
         : "";
@@ -1418,7 +1496,7 @@ class GenerateCard {
           this.generate(e.currentTarget);
         },
       },
-      res.prompt_id && fresh ? "✨ Again" : "✨ Generate this",
+      res.prompt_id && fresh ? "Again" : "Generate this",
     );
     const edit = el(
       "button",
@@ -1436,7 +1514,7 @@ class GenerateCard {
       el(
         "div",
         { class: "panel" },
-        el("p", { class: "verdict good" }, fresh ? "🤖 Claude's pick" : "🤖 Claude's last pick"),
+        el("p", { class: "verdict good" }, fresh ? "Claude's pick" : "Claude's last pick"),
         res.note ? el("p", { class: "small" }, res.note) : "",
         res.new_workflow
           ? el("p", { class: "small good-text" }, `New workflow saved: “${res.new_workflow}”. It's in Manual mode too.`)
@@ -1470,6 +1548,49 @@ class GenerateCard {
 
 // ---------- page ----------
 
+const VIEW_KEY = "pcc-view";
+
+// Show one PC's details at a time (the tiles at the top always show both).
+function selectPc(id) {
+  if (!cards.length) return;
+  const pick = cards.find((c) => c.pc.id === id) || cards[0];
+  localStorage.setItem(VIEW_KEY, pick.pc.id);
+  for (const c of cards) {
+    const on = c === pick;
+    c.root.hidden = !on;
+    c.tile.classList.toggle("sel", on && cards.length > 1);
+  }
+  for (const b of $("#switch").children) {
+    const on = b.dataset.pc === pick.pc.id;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", String(on));
+  }
+}
+
+// Shortcut row near the top: mirrors the Generate card's status line and jumps down to it.
+function showGenLink(g) {
+  const note = el("span", { class: "small muted" });
+  const copy = () => (note.textContent = g.status.textContent);
+  new MutationObserver(copy).observe(g.status, { childList: true, characterData: true, subtree: true });
+  copy();
+  $("#genlink").replaceChildren(
+    el("div", { class: "genlink-text" }, el("b", {}, "Generate"), note),
+    el(
+      "button",
+      {
+        class: "btn primary app-btn",
+        onclick: () =>
+          g.root.scrollIntoView({
+            behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+            block: "start",
+          }),
+      },
+      "Open",
+    ),
+  );
+  $("#genlink").hidden = false;
+}
+
 let cards = [];
 let gen = null;
 
@@ -1495,14 +1616,30 @@ async function init() {
     return;
   }
   cards = (r.pcs || []).map((pc) => new PcCard(pc));
+  // Top of the page: one small tile per PC (screen state + quick button), then a Generate shortcut,
+  // then a switcher that picks which PC's details show below.
+  $("#tiles").replaceChildren(...cards.map((c) => c.tile));
+  $("#tiles").classList.toggle("one", cards.length === 1);
+  $("#switch").replaceChildren(
+    ...cards.map((c) =>
+      el(
+        "button",
+        { type: "button", class: "seg-btn", "data-pc": c.pc.id, onclick: () => selectPc(c.pc.id) },
+        c.pc.name,
+      ),
+    ),
+  );
+  $("#switch").hidden = cards.length < 2;
   $("#pcs").replaceChildren(...cards.map((c) => c.root));
   if (!cards.length)
     $("#pcs").append(
       el("p", { class: "muted center" }, "No PCs set up yet. Add PC1_NAME, PC1_URL and PC1_TOKEN in the app settings."),
     );
+  selectPc(localStorage.getItem(VIEW_KEY));
   if (r.pcs?.length) {
     gen = new GenerateCard(r.pcs);
-    $("#pcs").append(gen.root);
+    $("#gen").replaceChildren(gen.root);
+    showGenLink(gen);
     gen.load();
   }
   started = true;
