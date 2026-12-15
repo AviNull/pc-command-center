@@ -553,7 +553,8 @@ def _explain(data: dict) -> str:
 def _history_error(status: dict) -> str:
     for kind, data in status.get("messages") or []:
         if kind == "execution_error" and isinstance(data, dict):
-            return f"ComfyUI hit an error in {data.get('node_type', 'a node')}: {data.get('exception_message', '').strip()}"
+            node, err = data.get("node_type", "a node"), data.get("exception_message", "").strip()
+            return f"ComfyUI hit an error in {node}: {err}"
         if kind == "execution_interrupted":
             return "Cancelled."
     return "ComfyUI hit an error. Check the ComfyUI window for details."

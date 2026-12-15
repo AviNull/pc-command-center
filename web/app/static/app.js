@@ -55,7 +55,7 @@ let toastTimer;
 function toast(msg, isErr = false) {
   const t = $("#toast");
   t.textContent = msg;
-  t.className = "show" + (isErr ? " err" : "");
+  t.className = `show${isErr ? " err" : ""}`;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (t.className = ""), isErr ? 6000 : 3500);
 }
@@ -93,7 +93,7 @@ function fmtLeft(s) {
     m = Math.floor((s % 3600) / 60),
     sec = s % 60;
   const mm = h ? String(m).padStart(2, "0") : String(m);
-  return (h ? `${h}:` : "") + `${mm}:${String(sec).padStart(2, "0")}`;
+  return `${h ? `${h}:` : ""}${mm}:${String(sec).padStart(2, "0")}`;
 }
 
 const TIMER_PRESETS = [5, 10, 15, 30, 60];
@@ -179,7 +179,7 @@ class PcCard {
       ? el(
           "div",
           { class: "wake-row" },
-          el("button", { class: "btn wake wide", onclick: (e) => this.wake(e.currentTarget) }, "⏰ Wake up " + name),
+          el("button", { class: "btn wake wide", onclick: (e) => this.wake(e.currentTarget) }, `⏰ Wake up ${name}`),
         )
       : null;
 
@@ -208,7 +208,7 @@ class PcCard {
     const r = await api(`${this.base}/overview`);
     const online = !!r.online;
     this.root.classList.toggle("offline", !online);
-    this.dot.className = "dot " + (online ? "on" : "off");
+    this.dot.className = `dot ${online ? "on" : "off"}`;
     this.chips.replaceChildren();
     this.services.replaceChildren();
     if (!online || !r.status) {
@@ -230,7 +230,7 @@ class PcCard {
     this.showTimer(s.screens ? s.screens.timer : undefined);
     const t = s.temps || {};
     const temp = (label, v) =>
-      v == null ? null : el("span", { class: "chip" + (v >= 80 ? " hot" : "") }, `${label} ${Math.round(v)}°`);
+      v == null ? null : el("span", { class: `chip${v >= 80 ? " hot" : ""}` }, `${label} ${Math.round(v)}°`);
     const gpus = s.gpus || [];
     this.chips.append(
       // GPU temp moves into the GPU meter when the agent reports one.
@@ -249,7 +249,7 @@ class PcCard {
       }
       const port = svc.port ? ` :${svc.port}` : "";
       const label = svc.running ? `${svc.name} running${port}` : `${svc.name} stopped`;
-      chips.append(el("span", { class: "chip " + (svc.running ? "run" : "stop") }, label));
+      chips.append(el("span", { class: `chip ${svc.running ? "run" : "stop"}` }, label));
     }
     if (chips.childElementCount) this.services.append(chips);
   }
@@ -268,7 +268,7 @@ class PcCard {
             el(
               "span",
               { class: hot ? "warn-text" : "" },
-              `${Math.round(g.temp_c)}°` + (g.hotspot_c != null ? ` (hotspot ${Math.round(g.hotspot_c)}°)` : ""),
+              `${Math.round(g.temp_c)}°${g.hotspot_c != null ? ` (hotspot ${Math.round(g.hotspot_c)}°)` : ""}`,
             ),
           );
         if (g.busy_percent != null) bits.push(`${Math.round(g.busy_percent)}% busy`);
@@ -277,12 +277,8 @@ class PcCard {
         return el(
           "div",
           { class: "meter gpu" },
-          el("div", { class: "meter-head" }, el("b", {}, "🎮 " + (g.name || "GPU"))),
-          el(
-            "div",
-            { class: "bar" + (pct >= 90 ? " full" : "") },
-            el("span", { style: `width:${Math.min(100, pct)}%` }),
-          ),
+          el("div", { class: "meter-head" }, el("b", {}, `🎮 ${g.name || "GPU"}`)),
+          el("div", { class: `bar${pct >= 90 ? " full" : ""}` }, el("span", { style: `width:${Math.min(100, pct)}%` })),
           el("div", { class: "small muted" }, ...parts),
         );
       }),
@@ -301,7 +297,7 @@ class PcCard {
       ...bad.map((d) =>
         el(
           "div",
-          { class: "drive-warn " + d.level },
+          { class: `drive-warn ${d.level}` },
           `${d.level === "critical" ? "🚨" : "⚠️"} ${d.label} drive is ${Math.round(d.percent)}% full, ${fmtGb(d.free_gb)} left`,
         ),
       ),
@@ -324,7 +320,7 @@ class PcCard {
             el("b", {}, d.label),
             el("span", { class: "small muted" }, `${fmtGb(d.free_gb)} free of ${fmtGb(d.total_gb)}`),
           ),
-          el("div", { class: "bar " + d.level }, el("span", { style: `width:${Math.min(100, d.percent)}%` })),
+          el("div", { class: `bar ${d.level}` }, el("span", { style: `width:${Math.min(100, d.percent)}%` })),
           el("div", { class: "small muted" }, `${d.mount} · ${Math.round(d.percent)}% used`),
         ),
       ),
@@ -333,7 +329,7 @@ class PcCard {
 
   // One line per app: ● ComfyUI  running :8188  [Stop]
   appRow(svc) {
-    const pending = this.appPending && this.appPending[svc.id];
+    const pending = this.appPending?.[svc.id];
     let btn;
     if (svc.running) {
       btn = el("button", { class: "btn app-btn", onclick: (e) => this.stopApp(e.currentTarget, svc) }, "Stop");
@@ -351,7 +347,7 @@ class PcCard {
       btn.classList.add("busy");
     }
     const starting = svc.state === "starting" || (!svc.running && pending === "start");
-    const state = starting ? "starting…" : svc.running ? `running${svc.port ? " :" + svc.port : ""}` : "stopped";
+    const state = starting ? "starting…" : svc.running ? `running${svc.port ? ` :${svc.port}` : ""}` : "stopped";
     const shares = (svc.conflicts || []).length
       ? el(
           "span",
@@ -362,8 +358,8 @@ class PcCard {
     return el(
       "div",
       { class: "app-row" },
-      el("span", { class: "dot inline " + (starting ? "warm" : svc.running ? "on" : "") }),
-      el("span", { class: "app-name" }, svc.name, el("span", { class: "small muted" }, " " + state), shares),
+      el("span", { class: `dot inline ${starting ? "warm" : svc.running ? "on" : ""}` }),
+      el("span", { class: "app-name" }, svc.name, el("span", { class: "small muted" }, ` ${state}`), shares),
       btn,
     );
   }
@@ -391,7 +387,7 @@ class PcCard {
     await busy(btn, async () => {
       const r = await api(`${this.base}/apps/start`, { app: svc.id });
       report(r, `${svc.name} started.`);
-      if (r.log && r.log.length) {
+      if (r.log?.length) {
         this.appMsg.replaceChildren(
           el(
             "div",
@@ -512,11 +508,11 @@ class PcCard {
     this.screenLine.replaceChildren(
       el(
         "div",
-        { class: "screen-state " + cls },
+        { class: `screen-state ${cls}` },
         el("span", { "aria-hidden": "true" }, icon),
         " ",
         el("b", {}, text),
-        detail ? el("span", { class: "small muted" }, " · " + detail) : "",
+        detail ? el("span", { class: "small muted" }, ` · ${detail}`) : "",
       ),
     );
   }
@@ -527,7 +523,7 @@ class PcCard {
       this.timerBox.replaceChildren();
       return;
     }
-    if (t && t.active) {
+    if (t?.active) {
       const due = Date.now() + t.seconds_left * 1000;
       const left = el("b", {}, fmtLeft(t.seconds_left));
       this.tick = setInterval(() => {
@@ -548,7 +544,7 @@ class PcCard {
       );
       return;
     }
-    const open = this.timerDetails && this.timerDetails.open;
+    const open = this.timerDetails?.open;
     this.timerDetails = el(
       "details",
       { class: "inner timer", open },
@@ -594,13 +590,13 @@ class PcCard {
     }
     return el(
       "div",
-      { class: "item" + (i.harmless ? " harmless" : "") },
+      { class: `item${i.harmless ? " harmless" : ""}` },
       el("b", {}, `${i.who}${i.why ? ` (${i.why})` : ""}`),
       el("span", { class: "small" }, i.what_plain || i.what || ""),
       i.source === "kde" ? el("span", { class: "small muted" }, " · KDE") : "",
       actions.length ? el("div", { class: "row tight" }, actions) : "",
       !i.harmless && !i.can_close && i.close_note
-        ? el("p", { class: "small muted note" }, "Can't close: " + i.close_note)
+        ? el("p", { class: "small muted note" }, `Can't close: ${i.close_note}`)
         : "",
     );
   }
@@ -632,7 +628,7 @@ class PcCard {
           { class: "panel" },
           el(
             "p",
-            { class: "verdict " + (r.screen_off_blocked ? "bad" : "good") },
+            { class: `verdict ${r.screen_off_blocked ? "bad" : "good"}` },
             r.summary ||
               (r.screen_off_blocked
                 ? "Something is keeping the screen on."
@@ -648,7 +644,7 @@ class PcCard {
               )
             : "",
           (r.errors || []).length
-            ? el("p", { class: "small muted" }, "Couldn't check everything: " + r.errors.join("; "))
+            ? el("p", { class: "small muted" }, `Couldn't check everything: ${r.errors.join("; ")}`)
             : "",
           el("button", { class: "btn wide", onclick: () => this.blockersBody.replaceChildren() }, "Hide"),
         ),
@@ -718,7 +714,7 @@ class PcCard {
       const r = await api(`${this.base}/rc/start`, { folder });
       report(r, r.ok === false ? "Couldn't start." : "Started.");
       await this.loadRc();
-      if (r.session && r.session.url) {
+      if (r.session?.url) {
         this.rcResult.replaceChildren(
           el(
             "div",
@@ -814,7 +810,7 @@ class GenerateCard {
     return `/api/pcs/${encodeURIComponent(this.pcId)}/comfy`;
   }
   get pcName() {
-    return (this.pcs.find((p) => p.id === this.pcId) || {}).name || "PC";
+    return this.pcs.find((p) => p.id === this.pcId)?.name || "PC";
   }
 
   build(saved) {
@@ -966,7 +962,7 @@ class GenerateCard {
       return;
     }
     this.status.replaceChildren(
-      el("span", { class: "dot inline " + (r.online ? "on" : "off") }),
+      el("span", { class: `dot inline ${r.online ? "on" : "off"}` }),
       r.online
         ? `ComfyUI is running on ${this.pcName}`
         : `ComfyUI isn't running on ${this.pcName}. Start it, then tap ↻.`,
@@ -1193,7 +1189,7 @@ async function init() {
   cards = (r.pcs || []).map((pc) => new PcCard(pc));
   $("#pcs").replaceChildren(...cards.map((c) => c.root));
   if (!cards.length && r.ok !== false) $("#pcs").append(el("p", { class: "muted center" }, "No PCs set up yet."));
-  if (r.pcs && r.pcs.length) {
+  if (r.pcs?.length) {
     gen = new GenerateCard(r.pcs);
     $("#pcs").append(gen.root);
     gen.load();
@@ -1201,9 +1197,7 @@ async function init() {
   refreshAll();
 }
 
-$("#refresh").addEventListener("click", (e) =>
-  busy(e.currentTarget, () => Promise.all([refreshAll(), gen && gen.load()])),
-);
+$("#refresh").addEventListener("click", (e) => busy(e.currentTarget, () => Promise.all([refreshAll(), gen?.load()])));
 setInterval(() => {
   if (!document.hidden) refreshAll();
 }, REFRESH_MS);

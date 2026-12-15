@@ -1,0 +1,23 @@
+# Lint + format before every commit. One-time setup in a clone:  pip install pre-commit && pre-commit install
+# Run on everything by hand:  pre-commit run --all-files
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff (Python lint)
+        language: python
+        additional_dependencies: ["ruff==0.17.7"]
+        entry: ruff check --fix
+        types_or: [python, pyi]
+      - id: ruff-format
+        name: ruff (Python format)
+        language: python
+        additional_dependencies: ["ruff==0.17.7"]
+        entry: ruff format
+        types_or: [python, pyi]
+      - id: biome
+        name: biome (page JavaScript/CSS)
+        language: node
+        additional_dependencies: ["@biomejs/biome@2.6.11"]
+        entry: biome check --write --no-errors-on-unmatched --files-ignore-unknown=true
+        files: ^web/app/static/.*\.(js|css)$

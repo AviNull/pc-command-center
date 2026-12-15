@@ -653,7 +653,7 @@ def stop(svcs: list[Service], app_id: str) -> dict:
 def report(svcs: list[Service]) -> str:
     rows = inspect(svcs)
     lines = ["", "Apps the phone page can start and stop:", ""]
-    for s, row in zip(svcs, rows):
+    for s, row in zip(svcs, rows, strict=True):
         p = plan(s) if s.controls else None
         lines.append(f"  {s.name} ({row['state'].upper() if row['running'] else 'stopped'}, port {s.port or '-'})")
         if not s.controls:
